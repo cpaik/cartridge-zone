@@ -46,8 +46,9 @@ async function openSharedGame(payload){
 }
 function renderShareBar(c){
   const el = $("#pShare"); if (!el) return;
-  if (!c?.shared){ el.hidden = true; return; }
-  el.hidden = false; el.innerHTML = `<span>Someone shared this cart with you.</span><button type="button" class="ok sm" data-keep>Save to your carts</button><button type="button" class="ghost sm" data-remix>Remix it</button>`;
+  const ch = G?.challenge;
+  if (!c?.shared && !ch){ el.hidden = true; return; }
+  el.hidden = false; el.innerHTML = (ch ? `<span class="chal">${avatarSVG(ch.av, 28)}<span><b>${esc(ch.name)}</b> scored <b>${ch.score}</b> on this cart. Beat it.</span></span>` : `<span>Someone shared this cart with you.</span>`) + (c?.shared ? `<button type="button" class="ok sm" data-keep>Save to your carts</button><button type="button" class="ghost sm" data-remix>Remix it</button>` : "");
 }
 $("#pShare").onclick = e => {
   const c = G?.cart; if (!c) return;

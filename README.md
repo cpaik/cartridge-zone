@@ -6,10 +6,12 @@ A prototype "Newgrounds for local AI": a game portal where every game runs on a 
 
 ## How it works
 
-- **The runtime is the console.** One model (via [WebLLM](https://github.com/mlc-ai/web-llm)) downloads once and stays cached in the browser:
-  - Pocket: Llama 3.2 1B, about 0.9 GB
-  - Desk: Hermes 3 3B, about 2.3 GB
-  - Tower: Llama 3.1 8B, about 5 GB
+- **The runtime is the console.** One model (via [WebLLM](https://github.com/mlc-ai/web-llm)) downloads once and stays cached in the browser. Carts name a tier, never a model, so the lineup can change without touching a single game. The default for each tier (sizes are GPU memory with half-precision shaders):
+  - Pocket: LFM2.5 1.2B, about 1.0 GB
+  - Desk: Qwen 3.5 2B, about 2.2 GB
+  - Tower: Qwen 3.5 9B, about 6.4 GB
+
+  Each tier also offers alternatives (Gemma 3 and 4, Ministral 3, Phi-4 mini, Qwen 3, and the original Llama 3.2 / Hermes 3 / Llama 3.1 lineup as "classics"). See [Console and models](#console-and-models).
 - **Games are cartridges.** Each one is a character, rules and meters in a few KB, so loading a new game is instant.
 - **Rules decide, the model voices.** Playtests showed small models can't keep score: a 1B model never emitted stat tags, contradicted dice results, and agreed to prices the game didn't record. So every number comes from code:
   - Dating sims score what you say against each character's likes and dislikes.
@@ -18,9 +20,26 @@ A prototype "Newgrounds for local AI": a game portal where every game runs on a 
 
   The model writes only the character's short reply, given a stage direction. On Desk and up, the model's read of your line adds a small nudge to the score.
 
+## Console and models
+
+The **Console** page (`#console`) is where a player chooses what runs on their GPU:
+
+- **Every model in every tier**, with its size, who made it, and Install / Start / Remove buttons. The catalog is `src/models.js`; each id and size is checked against a snapshot of the published WebLLM model list by `node test/platform.js`.
+- **Audition:** plays the same 12 fixed turns from the four built-in games (kind, rude, off-topic, a prompt injection, a one-word reply) through the running model, with the same rules and directions a real game uses. It reports how many replies were usable as written, speed, and a grade, and saves the result on the model's card. This is the tool for deciding which model should be a tier's default.
+- **Reasoning models** (Qwen 3 and 3.5) run with thinking switched off, and any `<think>` text is stripped before a line reaches the page, the game history or an uploaded game.
+- **Returning players keep what they have.** If someone already has a classic model installed and not the new default, their tier keeps using it and the runtime strip offers the newer one.
+
+**Voices.** The *Voice* chip on every play screen reads the character's lines aloud. Two engines, both on the device: [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) (an 82M text-to-speech model, about 90 MB, 28 English voices, downloaded once) or the browser's own offline voices. Carts can name a voice for their character. There is no microphone input: the browser's speech recognition can send audio to a server, which would break the promise that nothing leaves the device.
+
 ## Development
 
 - `src/rules.js`: all game rules (pure functions)
+- `src/models.js`: tiers, the model catalog, model choice, reasoning-text filters, audition scoring (pure)
+- `src/meta.js`: daily challenge, streaks, coins, and the cart wizard's draft builder and balancer (pure)
+- `src/console.js`: the Console page and the audition
+- `src/voice.js`: spoken lines (Kokoro or the browser's offline voices)
+- `src/wizard.js`: the cart wizard
+- `src/club.js`: coins, the shop, the daily challenge, favourites and challenge links
 - `src/carts.js`: the four built-in games and the editor templates, in the same v3 format players use
 - `src/format.js`: cart format v3 sanitising and validation, shared with the shelf Action
 - `src/editor.js`: the cart maker, health check and test bench
@@ -31,11 +50,14 @@ A prototype "Newgrounds for local AI": a game portal where every game runs on a 
 - `src/arcade.js`: uploaded games, the sandbox and the OpenAI-compatible bridge
 - `games/`: bundled example games
 - `src/app.js`: the UI and model calls
-- `python3 build.py index.html`: assembles the single-file page
+- `python3 build.py index.html`: assembles the single-file page. Work that hasn't been playtested on a real GPU is built to `dev.html` first (`python3 build.py dev.html`, served at `/dev.html`) and promoted to `index.html` afterwards.
 - `node test/sim.js` and `node test/mc.js`: scripted players and Monte Carlo balance checks
-- `?dev` in the URL exposes `window.CZ` for scripted playtests against a real model
+- `node test/platform.js`: the model catalog, reasoning-text filters, daily picks, streaks, coins and wizard drafts
+- `?dev` in the URL exposes `window.CZ` for scripted playtests against a real model. `CZ.fake(engine, tier, modelKey)` swaps in a scripted engine so the real code paths can be tested without a GPU.
 
 ## Make a cart (no code)
+
+**Cart wizard.** Describe a game in a sentence or two and the model on your GPU drafts the whole cart: the character, how they talk, the rules that move the meters, the endings. It asks the model a handful of small JSON questions rather than for one big document, falls back to defaults for any answer it can't use, then balances the draft so a sharp player can win it. The draft opens in the editor, unsaved, for you to change.
 
 The cart maker at `#make` builds any of three game types from plain data:
 
@@ -45,7 +67,7 @@ The cart maker at `#make` builds any of three game types from plain data:
 - **Dice encounter:** a d20 standoff. You set the foe, HP, the price to pass, DCs, damage and the player's stats.
 - **Haggle:** you set the item, asking price, budget, secret floor, patience and how fast the merchant comes down.
 
-Every cart gets voice controls (persona, example lines, reply length, creativity), a scene narration, endings, suggested lines and cover art.
+Every cart gets voice controls (persona, example lines, reply length, creativity, and which voice reads the character aloud), a scene narration, endings, suggested lines and cover art.
 
 While you edit, a **health check** simulates a sharp player and a careless one to flag carts that can't be won or lost. For dice games it runs hundreds of simulated games per strategy. A **test bench** shows which rules fire for any line you type. Carts share as a few KB of JSON.
 
@@ -57,7 +79,7 @@ Any self-contained HTML game that calls the OpenAI chat API runs at `#upload`, u
 - `GET /v1/models`
 - the official `openai` JS SDK with `baseURL: "https://cartridge.local/v1"`
 
-Calls are answered by the model on the player's GPU, through a bridge from the sandboxed frame. Games run with `sandbox="allow-scripts allow-forms allow-modals"` and a content security policy that blocks all network access except public script CDNs. A game can't read the site's storage or send players' words anywhere. See `games/zoltar.html` (streaming and JSON mode) and `games/starter.html`.
+Calls are answered by the model on the player's GPU, through a bridge from the sandboxed frame. `cartridge.speak(text, {voice, speed})` reads a line aloud with the player's chosen voice engine (it does nothing if they have voices off), and `cartridge.voices()` lists what's available. Games run with `sandbox="allow-scripts allow-forms allow-modals"` and a content security policy that blocks all network access except public script CDNs. A game can't read the site's storage or send players' words anywhere. See `games/zoltar.html` (streaming and JSON mode) and `games/starter.html`.
 
 ## Players
 
@@ -65,10 +87,15 @@ Calls are answered by the model on the player's GPU, through a bridge from the s
 - **Medals:** each cart defines its own, from 5 to 100 points. They can trigger on a win, a specific ending, a fast win, a rule firing, a meter's final value, a natural 20, a bargain price and more, and can be secret until earned. Carts without medals get three basics.
 - **Personal bests and autosave:** every finished game is scored, and an unfinished game appears under *Continue playing*.
 - **Hints and how-to-play:** each game shows its goal, and players get two hints per game.
+- **Coins:** every finished game pays coins (playing, winning, a first clear, medals, the daily challenge, beating a friend's score). Coins are only earned by playing; there is nothing to buy with money.
+- **Shop:** spend coins on avatar parts and frames at `#shop`. Level and medal unlocks still exist alongside.
+- **Daily challenge:** one cart a day, the same for everyone, sometimes with a twist (two fewer turns, a colder start, no hints). Finishing it on consecutive days builds a streak that pays a growing bonus.
+- **Challenge links:** the end screen offers *Challenge a friend*. The link carries the cart, your score and your avatar, and the friend's game shows the score to beat. Like play links, it's all in the URL.
+- **Favourites:** a heart on every game, and a *Your favourites* sort.
 - **Discovery:** one browse grid with search, sorting and tags, game pages with medals and reviews, and creator pages.
 - **Community votes and reviews:** community games show votes and reviews read from their GitHub submission issues (reactions and comments), so there's no server to run.
 
-Uploaded games get the same features through `cartridge.player()`, `cartridge.unlockMedal()`, `cartridge.postScore()`, `cartridge.save()` and `cartridge.load()`.
+Uploaded games get the same features through `cartridge.player()`, `cartridge.unlockMedal()`, `cartridge.postScore()`, `cartridge.save()` and `cartridge.load()`. Everything here is stored in the player's own browser.
 
 ## Share and publish
 
