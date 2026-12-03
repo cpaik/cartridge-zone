@@ -27,13 +27,13 @@ function catalog(){
 const tagsOf = it => it.tags || [];
 function matches(x, q){ if (!q) return true; const it = x.it; return [it.title, it.blurb, it.author, it.character, it.login, genreName(it.genre), ...tagsOf(it)].join(" ").toLowerCase().includes(q.toLowerCase()); }
 function sorted(list){
-  const by = {featured:(a, b) => a.order - b.order || voteScore(b.it) - voteScore(a.it), new:(a, b) => String(b.added).localeCompare(String(a.added)), top:(a, b) => voteScore(b.it) - voteScore(a.it) || (DB.rate[b.it.id] || 0) - (DB.rate[a.it.id] || 0), played:(a, b) => (DB.plays[b.it.id] || 0) - (DB.plays[a.it.id] || 0), unplayed:(a, b) => (DB.plays[a.it.id] ? 1 : 0) - (DB.plays[b.it.id] ? 1 : 0) || a.order - b.order};
+  const by = {featured:(a, b) => a.order - b.order || voteScore(b.it) - voteScore(a.it), new:(a, b) => String(b.added).localeCompare(String(a.added)), top:(a, b) => voteScore(b.it) - voteScore(a.it) || (DB.rate[b.it.id] || 0) - (DB.rate[a.it.id] || 0), played:(a, b) => (DB.plays[b.it.id] || 0) - (DB.plays[a.it.id] || 0), favs:(a, b) => (isFav(b.it.id) ? 1 : 0) - (isFav(a.it.id) ? 1 : 0) || a.order - b.order, unplayed:(a, b) => (DB.plays[a.it.id] ? 1 : 0) - (DB.plays[b.it.id] ? 1 : 0) || a.order - b.order};
   return [...list].sort(by[BROWSE.sort] || by.featured);
 }
 function browseCard(x){
   const it = x.it, v = votesOf(it), best = PR().best[it.id], ms = x.kind === "cart" ? medalsOf(it) : null, got = ms ? ms.filter(m => PR().medals[`${it.id}:${m.id}`]).length : 0;
   const href = x.kind === "cart" ? `#play-${esc(it.id)}` : `#game-${esc(it.id)}`;
-  return `<article class="card"><a class="art" href="#info-${esc(it.id)}" aria-label="${esc(it.title)} details">${art(x.kind === "cart" ? it : {title:it.title, motif:it.motif || "disk", colors:it.colors})}</a><div class="bd">
+  return `<article class="card"><a class="art" href="#info-${esc(it.id)}" aria-label="${esc(it.title)} details">${art(x.kind === "cart" ? it : {title:it.title, motif:it.motif || "disk", colors:it.colors})}</a>${favBtn(it.id)}<div class="bd">
     <div class="row" style="gap:6px"><span class="tag ${esc(it.genre)}">${esc(genreName(it.genre))}</span>${x.src !== "Featured" ? `<span class="tag up">${x.src}${it.author ? " · " + esc(it.author) : ""}</span>` : ""}${x.kind === "game" ? '<span class="tag">HTML game</span>' : ""}${DB.best[it.id] === "won" ? '<span class="tag" style="background:#0005;color:var(--lime)">Cleared</span>' : ""}</div>
     <h3><a href="#info-${esc(it.id)}">${esc(it.title)}</a></h3><p>${esc(it.blurb)}</p>
     <div class="meta">${v ? `<span class="votes">▲ ${v.up} ▼ ${v.down}</span><span>${v.comments} ${v.comments === 1 ? "review" : "reviews"}</span>` : ""}${ms ? `<span>${got}/${ms.length} medals</span>` : ""}${best != null ? `<span>best ${best}</span>` : ""}<span>${DB.plays[it.id] || 0} plays</span></div>
@@ -42,10 +42,10 @@ function browseCard(x){
 }
 function renderBrowse(){
   const all = catalog(), tags = [...new Set(all.flatMap(x => tagsOf(x.it)))].sort();
-  const list = sorted(all.filter(x => (filter === "all" || x.it.genre === filter) && matches(x, BROWSE.q) && (!BROWSE.tag || tagsOf(x.it).includes(BROWSE.tag))));
+  const list = sorted(all.filter(x => (filter === "all" || x.it.genre === filter) && matches(x, BROWSE.q) && (!BROWSE.tag || tagsOf(x.it).includes(BROWSE.tag)) && (BROWSE.sort !== "favs" || isFav(x.it.id))));
   $("#tagRow").innerHTML = tags.map(t => `<button type="button" class="tagb ${BROWSE.tag === t ? "on" : ""}" data-tag="${esc(t)}">#${esc(t)}</button>`).join("");
   $("#browseCount").textContent = `${list.length} ${list.length === 1 ? "game" : "games"}${BROWSE.q ? ` matching “${BROWSE.q}”` : ""}${BROWSE.tag ? ` tagged #${BROWSE.tag}` : ""}`;
-  $("#grid").innerHTML = list.length ? list.map(browseCard).join("") : `<div class="empty">Nothing matches. Try another word, or <a href="#make">make the game you were looking for</a>.</div>`;
+  $("#grid").innerHTML = list.length ? list.map(browseCard).join("") : `<div class="empty">${BROWSE.sort === "favs" && !BROWSE.q ? "No favourites yet. Press the heart on any game to keep it here." : `Nothing matches. Try another word, or <a href="#make">make the game you were looking for</a>.`}</div>`;
   const cont = Object.entries(DB.saves).sort((a, b) => b[1].at - a[1].at).map(([id, sv]) => ({sv, c:cartById(id)})).filter(x => x.c);
   $("#contSec").hidden = !cont.length;
   $("#contRow").innerHTML = cont.slice(0, 6).map(({sv, c}) => `<a class="contc" href="#continue-${esc(c.id)}"><span class="nart">${art(c)}</span><span><b>${esc(c.title)}</b><small>Turn ${sv.turn} of ${c.turns} · ${new Date(sv.at).toLocaleDateString()}</small></span></a>`).join("");
@@ -65,7 +65,7 @@ function renderInfo(id){
     <span class="kick">${esc(genreName(it.genre))}${it.author ? ` · by <a href="#by-${esc(it.login || it.author)}">${esc(it.author)}</a>` : it.community ? "" : " · Cartridge Zone"}</span>
     <h1>${esc(it.title)}</h1><p class="lede">${esc(it.blurb)}</p>
     ${tagsOf(it).length ? `<div class="row" style="gap:6px">${tagsOf(it).map(t => `<a class="tagb" href="#portal" data-gotag="${esc(t)}">#${esc(t)}</a>`).join("")}</div>` : ""}
-    <div class="row">${DB.saves[id] ? `<a href="#continue-${esc(id)}"><button class="go" tabindex="-1">Continue (turn ${DB.saves[id].turn})</button></a><a href="${playHref}"><button class="ghost" tabindex="-1">New game</button></a>` : `<a href="${playHref}"><button class="go" tabindex="-1">Play</button></a>`}${c ? `<a href="#fork-${esc(id)}"><button class="ghost" tabindex="-1">Remix</button></a>` : ""}</div>
+    <div class="row">${DB.saves[id] ? `<a href="#continue-${esc(id)}"><button class="go" tabindex="-1">Continue (turn ${DB.saves[id].turn})</button></a><a href="${playHref}"><button class="ghost" tabindex="-1">New game</button></a>` : `<a href="${playHref}"><button class="go" tabindex="-1">Play</button></a>`}${c ? `<a href="#fork-${esc(id)}"><button class="ghost" tabindex="-1">Remix</button></a>` : ""}${favBtn(id)}</div>
     <div class="istats"><span><b>${DB.plays[id] || 0}</b> your plays</span><span><b>${p.best[id] ?? "–"}</b> best score</span><span><b>${ms.filter(m => p.medals[`${id}:${m.id}`]).length}/${ms.length}</b> medals</span>${v ? `<span><b>▲ ${v.up} ▼ ${v.down}</b> community</span>` : ""}</div>
   </div></div>
   <div class="icols"><div class="panel"><h4>How to play</h4><p class="small" style="margin:0">${how}</p>${c ? `<p class="small">${c.turns} turns · built for the ${esc(RT[c.runtime]?.name || "Pocket")} runtime (${RT[c.runtime]?.model || ""}).</p>` : ""}</div>
@@ -99,8 +99,8 @@ function renderMe(){
   $("#meBody").innerHTML = `<div class="mehero"><div class="mebig">${avatarSVG(p.avatar, 128)}</div><div style="flex:1;min-width:0">
       <label for="meName">Player name</label><input id="meName" maxlength="24" value="${esc(p.name)}" placeholder="Choose a name">
       <div class="lvl"><b>Level ${lv}</b> · ${titleOf(lv)} · ${p.xp} XP<div class="mb"><i style="width:${pct}%;background:var(--lime)"></i></div><span class="small">${nextXp - p.xp} XP to level ${lv + 1}. Medals, wins and plays all earn XP.</span></div>
-      <div class="istats"><span><b>${p.stats.plays}</b> games</span><span><b>${p.stats.wins}</b> wins</span><span><b>${medals.length}</b> medals</span><span><b>${medalPoints()}</b> medal points</span></div></div></div>
-    <div class="icols"><div class="panel"><h4>Avatar</h4>${part("bg", "Background")}${part("skin", "Colour")}${part("shape", "Head")}${part("eyes", "Eyes")}${part("mouth", "Mouth")}${part("hat", "Hat")}${part("acc", "Extra")}</div>
+      <div class="istats"><span><b>${p.stats.plays}</b> games</span><span><b>${p.stats.wins}</b> wins</span><span><b>${medals.length}</b> medals</span><span><b>${medalPoints()}</b> medal points</span><span>${coinTxt(p.coins)} coins</span><span><b>${streakAlive(p.streak, dayKey()) ? p.streak.n : 0}</b> day streak${p.streak?.best ? ` (best ${p.streak.best})` : ""}</span></div><div class="row" style="margin-top:10px"><a href="#shop"><button type="button" class="go sm" tabindex="-1">Avatar shop</button></a><a href="#console"><button type="button" class="ghost sm" tabindex="-1">Your console</button></a></div></div></div>
+    <div class="icols"><div class="panel"><h4>Avatar</h4>${part("bg", "Background")}${part("skin", "Colour")}${part("shape", "Head")}${part("eyes", "Eyes")}${part("mouth", "Mouth")}${part("hat", "Hat")}${part("acc", "Extra")}${part("frame", "Frame")}<p class="small">Items with a price are in the <a href="#shop">avatar shop</a>.</p></div>
       <div class="panel"><h4>Medal case</h4>${medals.length ? medals.map(([k, m]) => `<div class="mrow2 got">${medalIcon(m.points)}<span><b>${esc(m.name)}</b><small>${esc(m.desc || "")} · ${esc(medalGame(k))} · ${m.points}</small></span></div>`).join("") : '<p class="small">No medals yet. Every game has some; check a game\'s page to see them.</p>'}</div>
       <div class="panel"><h4>Personal bests</h4>${Object.entries(p.best).length ? Object.entries(p.best).map(([id, s]) => { const it = cartById(id) || allGames().find(x => x.id === id); return it ? `<div class="brow"><a href="#info-${esc(id)}">${esc(it.title)}</a><b>${s}</b></div>` : ""; }).join("") : '<p class="small">Finish a game to set a score.</p>'}
         <h4 style="margin-top:16px">Move your profile</h4><p class="small">Your profile lives in this browser. Copy a backup link to move it to another browser.</p><div class="row"><button type="button" class="ghost sm" id="meExport">Copy backup link</button></div></div></div>`;
@@ -112,19 +112,18 @@ function medalGame(key){ const id = key.split(":")[0]; const it = cartById(id) |
 async function importProfile(payload){
   try { const o = await unpack(payload); if (!o.profile) throw 0;
     if (!confirm2()) return;
-    DB.profile = Object.assign(PR(), o.profile); DB.plays = Object.assign(DB.plays, o.plays || {}); DB.rate = Object.assign(DB.rate, o.rate || {}); save(); toast("Profile restored"); renderMeChip(); location.hash = "#me";
+    DB.profile = Object.assign(PR(), o.profile); DB.profile.avatar = cleanAvatar(DB.profile.avatar); DB.plays = Object.assign(DB.plays, o.plays || {}); DB.rate = Object.assign(DB.rate, o.rate || {}); save(); toast("Profile restored"); renderMeChip(); location.hash = "#me";
   } catch { toast("That backup link is broken."); location.hash = "#portal"; }
 }
 const confirm2 = () => true;
 
 /* First visit: a short welcome that sets up a name, recommends a runtime and points at a first game. */
-function recommendRuntime(){ const mem = navigator.deviceMemory || 4, mobile = /Android|iPhone|iPad/i.test(navigator.userAgent); return mobile || mem < 8 ? "pocket" : "desk"; }
 function showOnboarding(step = 1){
   const p = PR(), k = recommendRuntime(); const o = $("#onb"); o.hidden = false;
   const steps = {
     1:`<div class="kick">Welcome to Cartridge Zone</div><h2>Games that think, on your own GPU</h2><p class="lede">Every game here is played by a small AI model running in your browser. Nothing you type leaves this computer, and nobody pays a server bill.</p><div class="mehero">${avatarSVG(p.avatar, 72)}<div style="flex:1"><label for="onbName">What should we call you?</label><input id="onbName" maxlength="24" value="${esc(p.name)}" placeholder="Player name"><button type="button" class="ghost sm" id="onbRand" style="margin-top:8px">Shuffle avatar</button></div></div><div class="row"><button type="button" class="go" data-step="2">Next</button><button type="button" class="ghost" data-skip>Skip</button></div>`,
     2:`<div class="kick">Step 2 of 3</div><h2>Install the console once</h2><p class="lede">${S.gpu ? `Your browser can run the models. We recommend <b>${RT[k].name}</b> (${RT[k].model}, ${gbOf(k)} GB) for this device. It downloads once and stays cached; you can browse while it installs.` : S.checked ? "This browser can't run the models (no WebGPU). Use Chrome or Edge, Safari 26+, or Firefox 141+ on Windows. You can still browse, make carts and try the scripted demo." : "Checking what your device can run…"}</p><div class="row">${S.gpu ? `<button type="button" class="go" data-install="${k}">Install ${RT[k].name} in the background</button>` : `<a href="?mock#portal"><button type="button" class="ghost" tabindex="-1">Try the scripted demo</button></a>`}<button type="button" class="ghost" data-step="3">${S.gpu ? "Later" : "Next"}</button></div>`,
-    3:`<div class="kick">Step 3 of 3</div><h2>Pick your first game</h2><p class="lede">Each game has medals to find and a score to beat. Stuck? Every game gives you two hints.</p><div class="onbpicks">${BUILTIN.slice(0, 3).map(c => `<a class="nextc" href="#info-${esc(c.id)}" data-done><span class="nart">${art(c)}</span><span><b>${esc(c.title)}</b><span class="small">${esc(genreName(c.genre))}</span></span></a>`).join("")}</div><div class="row"><button type="button" class="ghost" data-done>Just let me browse</button></div>`
+    3:`<div class="kick">Step 3 of 3</div><h2>Pick your first game</h2><p class="lede">Each game has medals to find and a score to beat, and finishing one pays coins for the avatar shop. Stuck? Every game gives you two hints.</p><div class="onbpicks">${BUILTIN.slice(0, 3).map(c => `<a class="nextc" href="#info-${esc(c.id)}" data-done><span class="nart">${art(c)}</span><span><b>${esc(c.title)}</b><span class="small">${esc(genreName(c.genre))}</span></span></a>`).join("")}</div><div class="row"><button type="button" class="ghost" data-done>Just let me browse</button></div>`
   };
   $("#onbBody").innerHTML = steps[step];
   $("#onbName")?.addEventListener("input", e => { p.name = e.target.value.trim().slice(0, 24); save(); renderMeChip(); });

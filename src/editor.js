@@ -47,6 +47,7 @@ function renderEditor(){
     ${field("How they talk", "voice", (c.voice || []).join("\n"), {area:true, t:"lines", rows:3, hint:"Two or three example lines, one per line. Small models copy the style closely, so make these sound exactly right."})}
     ${field("Scene-setting narration (optional)", "scene", c.scene, {area:true, rows:2, hint:"Shown before the character speaks, in the narrator's voice."})}
     ${field("Opening line", "opening", c.opening, {area:true, rows:2})}
+    <div class="g2">${field("Voice when spoken aloud", "speech.voice", c.speech?.voice || "", {sel:[["", "Auto: picked from the character's name"], ...VOICE_IDS.map(v => [v, voiceLabel(v)])], hint:"Heard by players who turn the voice chip on."})}<div><label>&nbsp;</label><button type="button" class="ghost sm" data-voicepreview>Hear the opening line</button></div></div>
     ${field("Creativity", "style.creativity", c.style.creativity, {range:[0.3, 1.2, 0.05], fmt:v => +v < 0.6 ? "steady" : +v < 0.95 ? "balanced" : "wild", hint:"Steady keeps the character predictable. Wild is funnier and more likely to wander."})}`);
   if (c.engine === "social"){
     const meterRows = M.map((m, i) => `<div class="mrow" data-meter="${i}">
@@ -286,6 +287,7 @@ $("#edMain").addEventListener("click", e => {
   if (D.tpl) return startFrom(D.tpl);
   if (D.engine) return setEngine(D.engine);
   if (D.motif){ ED.look.motif = D.motif; renderEditor(); return scrollTo(0, y); }
+  if (D.voicepreview != null){ sayLine(ED.opening || ED.voice?.[0] || "Hello there.", ED, DB.voice.mode === "off" ? (DB.voice.kokoro ? "kokoro" : "system") : undefined).then(ok => { if (!ok) toast("No voice engine yet. Pick one on the Console page."); }); return; }
   if (D.addmeter != null){ ED.meters.push(newMeter(ED.meters.length)); }
   else if (D.delmeter != null){ const m = ED.meters.splice(+D.delmeter, 1)[0]; ED.rules.forEach(r => delete r.effects[m.id]); }
   else if (D.addrule != null){ ED.rules.push(newRule()); }

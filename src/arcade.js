@@ -45,7 +45,9 @@ const SHIM = `(() => {
     unlockMedal: (id, info = {}) => call("medal", {id, ...info}),
     postScore: (value, board = "default") => call("score", {value, board}),
     save: (slot, data) => call("save", {slot, data}),
-    load: slot => call("load", {slot})
+    load: slot => call("load", {slot}),
+    speak: (text, opts = {}) => call("speak", {text, ...opts}),
+    voices: () => call("voices")
   };
 })();`;
 function gameDoc(html){
@@ -72,7 +74,7 @@ const allGames = () => [...BUNDLED_GAMES.map(g => ({...g, bundled:true})), ...CO
 const BR = {frame:null, game:null, q:Promise.resolve(), running:null, calls:0, tokens:0, waiters:[]};
 function waitRuntime(){ if (S.loaded) return Promise.resolve(); showGameGate(true); return new Promise(r => BR.waiters.push(r)); }
 function runtimeReady(){ showGameGate(false); BR.waiters.splice(0).forEach(r => r()); }
-function showGameGate(on){ const g = $("#gGate"); if (!g) return; g.hidden = !on; if (on){ const k = DB.rt; $("#gGateTxt").textContent = S.gpu ? `This game runs on the ${RT[k].name} runtime: ${RT[k].model}, ${gbOf(k)} GB, downloaded once and cached.` : "This browser doesn't support WebGPU, so the game can't run its model here."; $("#gGateBtn").hidden = !S.gpu; $("#gGateBtn").textContent = S.cached[k] ? "Start runtime" : "Install and play"; } }
+function showGameGate(on){ const g = $("#gGate"); if (!g) return; g.hidden = !on; if (on){ const k = DB.rt; $("#gGateTxt").textContent = S.gpu ? `This game runs on the ${RT[k].name} runtime: ${RT[k].model}, ${gbOf(k)} GB, downloaded once and cached.` : "This browser doesn't support WebGPU, so the game can't run its model here."; $("#gGateBtn").hidden = !S.gpu; $("#gGateBtn").textContent = isCached(k) ? "Start runtime" : "Install and play"; } }
 function cleanChat(b){
   if (!b || !Array.isArray(b.messages) || !b.messages.length) throw {status:400, message:"messages must be a non-empty array"};
   const text = c => typeof c === "string" ? c : Array.isArray(c) ? c.map(p => typeof p === "string" ? p : p?.text || "").join("\n") : String(c ?? "");
@@ -98,9 +100,11 @@ function mockCompletion(req){
   return t;
 }
 async function bridgeHandle(m, reply){
-  if (m.path === "models") return reply("done", {object:"list", data:ORDER.map(k => ({id:k, object:"model", owned_by:"cartridge-zone", model:RT[k].model, ready:S.loaded === k}))});
-  if (m.path === "info") return reply("done", {runtime:S.loaded, model:S.loaded ? RT[S.loaded].model : null, demo:MOCK});
+  if (m.path === "models") return reply("done", {object:"list", data:ORDER.map(k => ({id:k, object:"model", owned_by:"cartridge-zone", model:RT[k].model, ready:isRunning(k)}))});
+  if (m.path === "info") return reply("done", {runtime:S.loaded, model:liveModel()?.name || null, voice:typeof voiceMode === "function" ? voiceMode() : "off", demo:MOCK});
   if (["player", "medal", "score", "save", "load"].includes(m.path)) return reply("done", gameApi(m.path, m.body || {}));
+  if (m.path === "voices") return reply("done", {engine:voiceMode(), voices:VOICE_IDS});
+  if (m.path === "speak"){ const b = m.body || {}; return reply("done", {spoken:await sayLine(String(b.text ?? ""), {character:BR.game?.title, speech:{voice:String(b.voice || ""), speed:clamp(+b.speed || 1, 0.7, 1.3)}})}); }
   if (m.path !== "chat") return reply("error", {status:404, message:"Unknown endpoint"});
   let req; try { req = cleanChat(m.body); } catch (e) { return reply("error", e); }
   BR.q = BR.q.then(async () => {
@@ -113,12 +117,18 @@ async function bridgeHandle(m, reply){
         if (req.stream){ for (const w of t.split(/(?<=\s)/)){ await sleep(25); reply("chunk", {id:"cz-" + m.id, object:"chat.completion.chunk", created, model, choices:[{index:0, delta:{content:w}, finish_reason:null}]}); } return reply("done", {}); }
         return reply("done", {id:"cz-" + m.id, object:"chat.completion", created, model, choices:[{index:0, message:{role:"assistant", content:t}, finish_reason:"stop"}], usage:{prompt_tokens:0, completion_tokens:0, total_tokens:0}});
       }
+      Object.assign(req, genExtra(liveModel()));
       if (req.stream){
-        const stream = await S.engine.chat.completions.create(req);
-        for await (const ch of stream){ reply("chunk", {...ch, model}); if (ch.usage){ addTokens(ch.usage.completion_tokens || 0, ch.usage.extra?.decode_tokens_per_s); BR.tokens += ch.usage.completion_tokens || 0; } }
+        const stream = await S.engine.chat.completions.create(req), tf = thinkFilter();
+        for await (const ch of stream){
+          const c0 = ch.choices?.[0];
+          if (c0?.delta && typeof c0.delta.content === "string"){ const t = tf.push(c0.delta.content) + (c0.finish_reason ? tf.end() : ""); if (!t && !c0.finish_reason && !ch.usage) continue; c0.delta = {...c0.delta, content:t}; }
+          reply("chunk", {...ch, model}); if (ch.usage){ addTokens(ch.usage.completion_tokens || 0, ch.usage.extra?.decode_tokens_per_s); BR.tokens += ch.usage.completion_tokens || 0; }
+        }
         return reply("done", {});
       }
       const r = await S.engine.chat.completions.create(req);
+      if (r.choices?.[0]?.message && typeof r.choices[0].message.content === "string") r.choices[0].message.content = stripThink(r.choices[0].message.content);
       addTokens(r.usage?.completion_tokens || 0, r.usage?.extra?.decode_tokens_per_s); BR.tokens += r.usage?.completion_tokens || 0;
       reply("done", {...r, model});
     } catch (e) { console.error(e); reply("error", {status:500, message:String(e?.message || e)}); }
@@ -135,7 +145,7 @@ function gameApi(path, b){
     const id = str(b.id, 24).toLowerCase().replace(/[^a-z0-9-]/g, ""); if (!id) return {error:"A medal needs an id"};
     if (!gd.medals[id] && Object.keys(gd.medals).length >= 30) return {error:"This game has reached its 30-medal limit"};
     const meta = {name:str(b.name || id, 40), desc:str(b.desc, 120), points:[5, 10, 25, 50, 100].includes(+b.points) ? +b.points : 10};
-    gd.medals[id] = meta; const fresh = award(g.id, {id, ...meta}); save(); return {id, unlocked:fresh};
+    gd.medals[id] = meta; const fresh = award(g.id, {id, ...meta}); if (fresh) addCoins(meta.points); save(); return {id, unlocked:fresh};
   }
   if (path === "score"){
     const v = Number(b.value); if (!Number.isFinite(v)) return {error:"Score must be a number"};

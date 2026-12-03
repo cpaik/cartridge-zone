@@ -76,6 +76,8 @@ document.getElementById("f").onsubmit = async e => {
   go.disabled = true; card.classList.remove("on"); out.textContent = ""; document.getElementById("status").textContent = "Zoltar is consulting the fog…";
   try {
     await streamFortune(q, t => out.textContent += t);
+    // If the player has the voice chip on, Zoltar says it out loud (optional; ignored elsewhere).
+    if (window.cartridge && cartridge.speak) cartridge.speak(out.textContent, {voice: "bm_george", speed: 0.9});
     const c = await luckyCard(q);
     card.textContent = `Lucky number ${c.lucky_number} · Lucky color ${c.lucky_color} · Avoid: ${c.avoid}`; card.classList.add("on");
     // 3. Platform extras: medals, a scoreboard and a save slot (optional; they do nothing outside Cartridge Zone)
