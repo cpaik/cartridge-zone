@@ -3,6 +3,8 @@ const COMMON = new Set("a an the i you me my your it is are was be to of in on a
 let ED = null, benchMem = {}, benchSt = null, edTimer = null;
 const RFMT = {};
 const newRule = () => ({name:"New rule", phrases:[], unless:[], effects:{}, react:""});
+const newCustomAction = () => ({id:"ca" + uid(), name:"Special move", phrases:["magic*", "spell*"], stat:"CHA", dc:12, effect:"lowerToll", amount:4, retaliates:false, successText:"", failText:"", reactOk:"", reactFail:""});
+let diceOddsCache = {key:"", res:null};
 
 /* ---------- open, switch, save ---------- */
 function withDefaults(){ if (ED.engine === "social" && !(ED.moods && ED.moods.length === 5)) ED.moods = DEFAULT_MOODS.map(x => x[1]); }
@@ -59,6 +61,11 @@ function renderEditor(){
         <div class="rh"><input class="rname" data-k="rules.${i}.name" value="${esc(r.name)}" aria-label="Rule name" maxlength="60"><span class="rtag">${sum > 0 ? "helps the player" : sum < 0 ? "hurts the player" : "no effect yet"}</span><button type="button" class="ghost sm" data-uprule="${i}" aria-label="Move up" ${i ? "" : "disabled"}>↑</button><button type="button" class="ghost sm" data-delrule="${i}">Remove</button></div>
         ${field("When the player says", `rules.${i}.phrases`, (r.phrases || []).join(", "), {area:true, t:"list", rows:2, ph:"honest, no idea, astronom*, phone .. away"})}
         <details ${r.unless?.length ? "open" : ""}><summary>Unless they also say…</summary>${field("Exceptions", `rules.${i}.unless`, (r.unless || []).join(", "), {area:true, t:"list", rows:2, ph:"phone .. away, no phone"})}</details>
+        <details ${r.requires || r.sets || r.beat || r.note ? "open" : ""}><summary>Story beat / flags (optional)</summary>
+          <div class="g2">${field("Requires flag", `rules.${i}.requires`, r.requires || "", {len:32, ph:"e.g. will_clue", hint:"Rule stays locked until this flag is set."})}${field("Sets flag", `rules.${i}.sets`, r.sets || "", {len:32, ph:"e.g. motive_exposed", hint:"Unlocks follow-up rules, medals or notes."})}</div>
+          ${field("Scene beat narration (shown once)", `rules.${i}.beat`, r.beat || "", {len:240, ph:"A brief narrator moment shown when unlocked."})}
+          ${field("Notebook & memory note", `rules.${i}.note`, r.note || "", {len:200, ph:"Remembered by the character and logged in the player's notebook."})}
+        </details>
         <div class="effs"><span class="small">Meter change</span>${eff}</div>
         ${field("How the character reacts", `rules.${i}.react`, r.react, {ph:"You love that. Light up and share a detail.", hint:"A stage direction, written to the character (\"You…\"). It is never shown to the player."})}
       </div>`;
@@ -76,7 +83,11 @@ function renderEditor(){
       <h4>Reactions when no rule says otherwise</h4><p class="note">Stage directions for how the character responds to each kind of turn. Separate alternatives with <code>|</code>.</p>
       ${BANDS.map(([b, l]) => field(`${l} (${b})`, `reactions.${b}`, (c.reactions?.[b] || []).join(" | "), {t:"pipes", ph:DEFAULT_REACTIONS[b][0]})).join("")}
       <h4>Mood names</h4><p class="note">How the character feels about the player as ${esc(M[0]?.label || "the first meter")} rises (0, 25, 45, 65, 80). Shown to players and given to the model.</p>
-      <div class="g5">${DEFAULT_MOODS.map(([at, nm], i) => field(`From ${at}`, `moods.${i}`, c.moods?.[i] || nm, {len:20})).join("")}</div>`);
+      <div class="g5">${DEFAULT_MOODS.map(([at, nm], i) => field(`From ${at}`, `moods.${i}`, c.moods?.[i] || nm, {len:20})).join("")}</div>
+      <details ${c.examples && (c.examples.good?.length || c.examples.bad?.length || c.examples.neutral?.length) ? "open" : ""}><summary>Model judge calibration (Desk &amp; Tower runtimes)</summary>
+        <p class="note" style="margin:6px 0 8px">Give a few example player lines (one per line). On Desk, Tower, or a local server, the model uses these to nudge scores and catch paraphrases your phrases don't cover.</p>
+        <div class="g3">${field("Good lines", "examples.good", (c.examples?.good || []).join("\n"), {area:true, t:"lines", rows:3, ph:"That's really sweet of you."})}${field("Bad lines", "examples.bad", (c.examples?.bad || []).join("\n"), {area:true, t:"lines", rows:3, ph:"Whatever, hurry up."})}${field("Neutral lines", "examples.neutral", (c.examples?.neutral || []).join("\n"), {area:true, t:"lines", rows:3, ph:"Nice weather today."})}</div>
+      </details>`);
   }
   if (c.engine === "dice"){
     const d = c.dice;
@@ -86,7 +97,17 @@ function renderEditor(){
       <div class="g4">${field("Foe damage", "dice.foeDamage", d.foeDamage, {t:"num", sel:[[4, "d4"], [6, "d6"], [8, "d8"], [10, "d10"], [12, "d12"]]})}${field("Foe attack bonus", "dice.foeAttack", d.foeAttack, {t:"num", min:-2, max:10})}${field("Player armour (AC)", "dice.ac", d.ac, {t:"num", min:5, max:25})}<div></div></div>
       <h4>Difficulty (DC to beat on a d20)</h4><div class="g4">${["attack", "persuade", "sneak", "search"].map(k => field(k[0].toUpperCase() + k.slice(1), `dice.dc.${k}`, d.dc[k], {t:"num", min:2, max:30})).join("")}</div>
       <h4>Player's character sheet</h4><div class="g4">${["STR", "DEX", "CHA", "WIS"].map(k => field(k, `dice.sheet.${k}`, d.sheet[k], {t:"num", min:-3, max:8})).join("")}</div>
-      <p class="note">STR adds to attacks and damage, DEX to sneaking, CHA to talking and bribes, WIS to searching. Bribes get +1 for every 2 ${esc(d.cur)} offered.</p>`);
+      <p class="note">STR adds to attacks and damage, DEX to sneaking, CHA to talking and bribes, WIS to searching. Bribes get +1 for every 2 ${esc(d.cur)} offered.</p>
+      <h4>Custom actions (optional)</h4><p class="note">Add up to 4 custom moves (e.g. cast a spell, offer food, pick a lock) with their own d20 stat and effect.</p>
+      <div class="rules">${(d.customActions || []).map((a, i) => `<div class="rule pos" data-ca="${i}">
+        <div class="rh"><input class="rname" data-k="dice.customActions.${i}.name" value="${esc(a.name)}" aria-label="Action name" maxlength="30"><button type="button" class="ghost sm" data-delca="${i}">Remove</button></div>
+        ${field("Trigger phrases (comma-separated)", `dice.customActions.${i}.phrases`, (a.phrases || []).join(", "), {t:"list", ph:"soup*, stew*, recipe*"})}
+        <div class="g4">${field("Stat", `dice.customActions.${i}.stat`, a.stat, {sel:[["STR","STR"],["DEX","DEX"],["CHA","CHA"],["WIS","WIS"]]})}${field("DC", `dice.customActions.${i}.dc`, a.dc, {t:"num", min:2, max:30})}${field("Effect", `dice.customActions.${i}.effect`, a.effect, {sel:[["lowerToll","Lower price"],["damageFoe","Damage foe"],["heal","Heal player"],["gainGold","Gain currency"],["win","Instant pass"]]})}${field("Amount", `dice.customActions.${i}.amount`, a.amount, {t:"num", min:1, max:20})}</div>
+        <div class="g2">${field("Success text", `dice.customActions.${i}.successText`, a.successText, {ph:"Shown on success."})}${field("Fail text", `dice.customActions.${i}.failText`, a.failText, {ph:"Shown on failure."})}</div>
+        <div class="g2">${field("Foe reaction (success)", `dice.customActions.${i}.reactOk`, a.reactOk, {ph:"Stage direction for foe."})}${field("Foe reaction (fail)", `dice.customActions.${i}.reactFail`, a.reactFail, {ph:"Stage direction for foe."})}</div>
+        <label class="tog"><input type="checkbox" data-k="dice.customActions.${i}.retaliates" data-t="bool" ${a.retaliates ? "checked" : ""}> Foe retaliates on failure</label>
+      </div>`).join("") || '<div class="empty">No custom actions yet. Standard moves (fight, talk, bribe, sneak, search, pay) are always available.</div>'}</div>
+      ${(d.customActions || []).length < 4 ? `<button type="button" class="ghost sm" data-addca>+ Add custom action</button>` : ""}`);
   }
   if (c.engine === "barter"){
     const b = c.barter;
@@ -95,12 +116,14 @@ function renderEditor(){
       <div class="g4">${field("Asking price", "barter.price", b.price, {t:"num", min:2})}${field("Player's budget", "barter.budget", b.budget, {t:"num", min:1})}${field("Secret lowest price", "barter.floor", b.floor, {t:"num", min:1, hint:"Never sells below this."})}${field("Patience", "barter.patience", b.patience, {t:"num", min:20, max:100})}</div>
       ${field("How fast they come down", "barter.toughness", b.toughness, {range:[0.2, 0.6, 0.02], fmt:v => +v < 0.32 ? "stubborn" : +v < 0.47 ? "fair" : "a pushover", hint:"How much of the gap they give up each counteroffer. Charm makes them faster, rudeness slower."})}`);
   }
-  const MTYPES = {finish:"Reach any ending", win:"Win", lose:"Lose", ending:"Reach a specific ending", fast:"Win within N turns", nohints:"Win without hints", ...(c.engine === "social" ? {rule:"Trigger a rule", meter:"End with a meter at a value"} : {}), ...(c.engine === "dice" ? {nat20:"Roll a natural 20"} : {}), ...(c.engine === "barter" ? {price:"Win at or under a price", trade:"Offer something in trade", story:"Ask about the item"} : {})};
-  const ENDKEYS = c.engine === "social" ? [["win", "Win"], ["lose", "Lose"], ["good", "Good ending"], ["timeout", "Time ran out"]] : c.engine === "dice" ? [["victory", "Defeated the foe"], ["paid", "Paid"], ["bribed", "Bribed"], ["sneaked", "Sneaked past"], ["talked", "Talked past"], ["defeated", "Lost the fight"], ["timeout", "Time ran out"]] : [["deal", "Deal in budget"], ["overpaid", "Overpaid"], ["lose", "Thrown out"], ["timeout", "Time ran out"]];
+  const MTYPES = {finish:"Reach any ending", win:"Win", lose:"Lose", ending:"Reach a specific ending", fast:"Win within N turns", nohints:"Win without hints", ...(c.engine === "social" ? {rule:"Trigger a rule", flag:"Unlock a story flag", meter:"End with a meter at a value"} : {}), ...(c.engine === "dice" ? {nat20:"Roll a natural 20"} : {}), ...(c.engine === "barter" ? {price:"Win at or under a price", trade:"Offer something in trade", story:"Ask about the item"} : {})};
+  const ENDKEYS = c.engine === "social" ? [["win", "Win"], ["lose", "Lose"], ["good", "Good ending"], ["timeout", "Time ran out"]] : c.engine === "dice" ? [["victory", "Defeated the foe"], ["paid", "Paid"], ["bribed", "Bribed"], ["sneaked", "Sneaked past"], ["talked", "Talked past"], ["custom", "Custom move pass"], ["defeated", "Lost the fight"], ["timeout", "Time ran out"]] : [["deal", "Deal in budget"], ["overpaid", "Overpaid"], ["lose", "Thrown out"], ["timeout", "Time ran out"]];
   const medalCards = (c.medals || []).map((m, i) => {
     const w = m.when || {}, t = MTYPES[w.type] ? w.type : "finish";
+    const flags = [...new Set((c.rules || []).map(r => r.sets).filter(Boolean))];
     const extra = t === "ending" ? field("Which ending", `medals.${i}.when.value`, w.value, {sel:ENDKEYS})
       : t === "rule" ? field("Which rule", `medals.${i}.when.value`, w.value, {sel:(c.rules || []).map(r => [r.name, r.name])})
+      : t === "flag" ? (flags.length ? field("Which flag", `medals.${i}.when.value`, w.value, {sel:flags.map(fl => [fl, fl])}) : field("Flag name", `medals.${i}.when.value`, w.value, {ph:"e.g. will_clue"}))
       : t === "meter" ? `<div class="g3">${field("Meter", `medals.${i}.when.meter`, w.meter, {sel:(c.meters || []).map(mm => [mm.id, mm.label])})}${field("Is", `medals.${i}.when.op`, w.op, {sel:[[">=", "at least"], ["<=", "at most"]]})}${field("Value", `medals.${i}.when.value`, w.value, {t:"num", min:0, max:100})}</div>`
       : t === "fast" || t === "price" ? field(t === "fast" ? "Turns" : "Price", `medals.${i}.when.value`, w.value, {t:"num", min:1}) : "";
     return `<div class="rule pos" data-medal="${i}"><div class="rh">${medalIcon(m.points)}<input class="rname" data-k="medals.${i}.name" value="${esc(m.name)}" aria-label="Medal name" maxlength="40"><button type="button" class="ghost sm" data-delmedal="${i}">Remove</button></div>
@@ -193,7 +216,8 @@ function health(c, comp){
   if (c.engine === "dice"){
     const d = c.dice;
     if (d.gold >= d.toll) warn(`The player starts with enough ${esc(d.cur)} to pay straight away, so the encounter is over on turn 1.`);
-    const res = diceOdds(comp, 300);
+    const dkey = JSON.stringify({turns:c.turns, hp:d.hp, foeHP:d.foeHP, gold:d.gold, toll:d.toll, foeDamage:d.foeDamage, foeAttack:d.foeAttack, ac:d.ac, dc:d.dc, sheet:d.sheet});
+    const res = diceOddsCache.key === dkey ? diceOddsCache.res : (diceOddsCache = {key:dkey, res:diceOdds(comp, 300)}).res;
     out.push(["ok", `Win rates over 300 simulated games each: ${res.map(([n, w]) => `${n} ${w}%`).join(" · ")}`]);
     if (res.every(([, w]) => w < 25)) bad("Every approach loses most of the time. Lower the DCs or the foe's HP.");
     if (res.some(([, w]) => w > 95)) warn("One approach almost always wins. Raise its DC so the other paths matter.");
@@ -235,14 +259,14 @@ function benchTry(){
     for (const s of comp.stats) if (r.deltas[s.key]) benchSt[s.key] = clamp(benchSt[s.key] + r.deltas[s.key], s.min, s.max);
     const b = band(r.deltas[comp.stats[0].key] || 0);
     const dir = (r.dirs[0] || (comp.reactions[b] || [])[0] || "").replace(/\{n\}/g, comp.character);
-    html = `<div><b>Rules fired:</b> ${r.hits.length ? r.hits.map(h => `<span class="tagx">${esc(h)}</span>`).join(" ") : "none"}</div>
+    html = `<div><b>Rules fired:</b> ${r.hits.length ? r.hits.map(h => `<span class="tagx">${esc(h)}</span>`).join(" ") : "none"}${r.unlockedFlags?.length ? ` · <b>Flags set:</b> ${r.unlockedFlags.map(f => `<span class="tagx">${esc(f)}</span>`).join(" ")}` : ""}</div>
       <div><b>Meters:</b> ${comp.stats.map(s => { const d = r.deltas[s.key] || 0; const good = s.bad ? d < 0 : d > 0; return `${esc(s.label)} <span class="${d ? good ? "up" : "dn" : ""}">${d > 0 ? "+" : ""}${d}</span>`; }).join(" · ")} · reaction: <b>${b}</b></div>
       <div><b>Direction to the model:</b> ${esc(dir) || "<i>none</i>"}</div>`;
   } else if (comp.engine === "dice"){
     const a = classifyAction(text, benchSt, comp.dice), x = comp.dice;
-    const info = {attack:["STR", x.dc.attack], persuade:["CHA", x.dc.persuade + benchSt._grumpy], sneak:["DEX", x.dc.sneak + 2 * benchSt._spotted], search:["WIS", x.dc.search], bribe:["CHA", x.dc.persuade + 1 + benchSt._grumpy]}[a.kind];
+    const info = a.kind === "custom" ? [a.action.stat, a.action.dc] : {attack:["STR", x.dc.attack], persuade:["CHA", x.dc.persuade + benchSt._grumpy], sneak:["DEX", x.dc.sneak + 2 * benchSt._spotted], search:["WIS", x.dc.search], bribe:["CHA", x.dc.persuade + 1 + benchSt._grumpy]}[a.kind];
     let odds = ""; if (info){ const mod = x.sheet[info[0]] + (a.kind === "bribe" ? Math.floor(a.n / 2) : 0); const need = info[1] - mod; odds = ` · needs ${info[1]} (${info[0]} ${mod >= 0 ? "+" : ""}${mod}) · <b>${clamp(Math.round((21 - clamp(need, 2, 20)) / 20 * 100), 5, 95)}% chance</b>`; }
-    html = `<div><b>Read as:</b> ${esc(a.kind)}${a.n != null ? ` (${a.n} ${esc(x.cur)})` : ""}${odds}</div><div class="small">${a.kind === "pay" ? `Pays the full price if they have ${benchSt.TOLL} ${esc(x.cur)}.` : a.kind === "other" ? "Not recognised: the foe just reacts. Try verbs like attack, sneak, ask, search, offer or pay." : ""}</div>`;
+    html = `<div><b>Read as:</b> ${esc(a.kind === "custom" ? a.action.name : a.kind)}${a.n != null ? ` (${a.n} ${esc(x.cur)})` : ""}${odds}</div><div class="small">${a.kind === "pay" ? `Pays the full price if they have ${benchSt.TOLL} ${esc(x.cur)}.` : a.kind === "other" ? "Not recognised: the foe just reacts. Try verbs like attack, sneak, ask, search, offer or pay." : ""}</div>`;
   } else {
     const before = benchSt.PRICE, r = resolveBarter(benchSt, text, comp.barter);
     html = `<div><b>Offer read:</b> ${r.offer != null ? r.offer + " " + esc(comp.barter.cur) : "none"}${r.item ? ` + their ${esc(r.item)} (worth ${r.tradeVal})` : ""} · tone: <b>${esc(r.tone)}</b></div>
@@ -289,6 +313,8 @@ $("#edMain").addEventListener("click", e => {
   if (D.addmeter != null){ ED.meters.push(newMeter(ED.meters.length)); }
   else if (D.delmeter != null){ const m = ED.meters.splice(+D.delmeter, 1)[0]; ED.rules.forEach(r => delete r.effects[m.id]); }
   else if (D.addrule != null){ ED.rules.push(newRule()); }
+  else if (D.addca != null){ ED.dice.customActions = ED.dice.customActions || []; ED.dice.customActions.push(newCustomAction()); }
+  else if (D.delca != null){ (ED.dice.customActions || []).splice(+D.delca, 1); }
   else if (D.addmedal != null){ ED.medals = ED.medals || []; ED.medals.push({id:"m" + uid(), name:"New medal", desc:"", points:10, when:{type:"win"}}); }
   else if (D.delmedal != null){ ED.medals.splice(+D.delmedal, 1); }
   else if (D.delrule != null){ ED.rules.splice(+D.delrule, 1); }

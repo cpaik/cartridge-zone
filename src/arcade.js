@@ -1,18 +1,28 @@
 /* ---------- uploaded games: any HTML game, talking to the local model through an OpenAI-compatible API ---------- */
-const GAME_CSP = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob: https://cdn.jsdelivr.net https://unpkg.com https://esm.sh https://cdnjs.cloudflare.com; style-src 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src data: https://fonts.gstatic.com; img-src data: blob:; media-src data: blob:; connect-src 'none'; worker-src blob:; frame-src 'none'; form-action 'none'; base-uri 'none'";
+const CDN_RE = /https:\/\/(cdn\.jsdelivr\.net|unpkg\.com|esm\.sh|cdnjs\.cloudflare\.com|fonts\.googleapis\.com)\//i;
+const GAME_CSP_STRICT = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; style-src 'unsafe-inline'; font-src data:; img-src data: blob:; media-src data: blob:; connect-src 'none'; worker-src blob:; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'";
+const GAME_CSP_CDN = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob: https://cdn.jsdelivr.net https://unpkg.com https://esm.sh https://cdnjs.cloudflare.com; style-src 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src data: https://fonts.gstatic.com; img-src data: blob:; media-src data: blob:; connect-src 'none'; worker-src blob:; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'";
 const MAX_GAME = 5 * 1024 * 1024;
+const gameUsesCdn = html => CDN_RE.test(String(html || ""));
+
 /* Runs inside the game's frame. Answers fetch() calls to the OpenAI API path from the player's in-browser model. */
 const SHIM = `(() => {
   const BASE = [/^https?:\\/\\/api\\.openai\\.com\\/v1\\//, /^https?:\\/\\/cartridge\\.local\\/v1\\//, /^\\/?v1\\//];
   const pending = new Map(); let n = 0;
   addEventListener("message", e => { if (e.source !== parent) return; const m = e.data; if (!m || m.cz !== 1 || !pending.has(m.id)) return; pending.get(m.id)(m); });
-  const call = (path, body, onChunk, signal) => new Promise((res, rej) => {
+  const call = (path, body, onChunk, signal) => {
     const id = ++n;
-    pending.set(id, m => { if (m.type === "chunk") return onChunk && onChunk(m.data); pending.delete(id); m.type === "error" ? rej(Object.assign(new Error(m.error.message), {status:m.error.status || 500})) : res(m.data); });
-    if (signal) signal.addEventListener("abort", () => parent.postMessage({cz:1, abort:id}, "*"));
-    parent.postMessage({cz:1, id, path, body}, "*");
-  });
+    const p = new Promise((res, rej) => {
+      if (signal && signal.aborted) return rej(new DOMException("Aborted", "AbortError"));
+      pending.set(id, m => { if (m.type === "chunk") return onChunk && onChunk(m.data); pending.delete(id); m.type === "error" ? rej(Object.assign(new Error(m.error.message), {status:m.error.status || 500})) : res(m.data); });
+      if (signal) signal.addEventListener("abort", () => { pending.delete(id); parent.postMessage({cz:1, abort:id}, "*"); rej(new DOMException("Aborted", "AbortError")); }, {once:true});
+      parent.postMessage({cz:1, id, path, body}, "*");
+    });
+    p._czId = id;
+    return p;
+  };
   const json = (o, status = 200) => new Response(JSON.stringify(o), {status, headers:{"content-type":"application/json"}});
+  const parseJsonLoose = s => { const t = String(s || "").trim().replace(/^\\\`\\\`\\\`(?:json)?\\s*/i, "").replace(/\\s*\\\`\\\`\\\`$/, ""); return JSON.parse(t); };
   const realFetch = window.fetch.bind(window);
   window.fetch = async (input, init = {}) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
@@ -32,13 +42,31 @@ const SHIM = `(() => {
     }
     try { return json(await call("chat", body, null, init.signal)); } catch (e) { return json({error:{message:e.message}}, e.status || 500); }
   };
-  window.cartridge = {
+  const api = {
     baseURL: "https://cartridge.local/v1",
-    async chat(messages, opts = {}){ const r = await fetch("/v1/chat/completions", {method:"POST", body:JSON.stringify({messages, ...opts})}); const j = await r.json(); if (j.error) throw new Error(j.error.message); return j.choices[0].message.content; },
+    async chat(messages, opts = {}){ const {signal, ...rest} = opts; const r = await fetch("/v1/chat/completions", {method:"POST", signal, body:JSON.stringify({messages, ...rest})}); const j = await r.json(); if (j.error) throw new Error(j.error.message); return j.choices[0].message.content; },
+    async json(messages, schema, opts = {}){
+      const {signal, ...rest} = opts;
+      const rf = schema ? {type:"json_object", schema} : {type:"json_object"};
+      const txt = await api.chat(messages, {temperature:0.2, ...rest, signal, response_format:rf});
+      return parseJsonLoose(txt);
+    },
+    async classify(text, labels, opts = {}){
+      const list = (Array.isArray(labels) ? labels : []).map(String).filter(Boolean);
+      if (!list.length) throw new Error("classify() requires a non-empty labels array");
+      const sys = (opts.system || "Classify the input into exactly one label.") + " Return JSON: {\\"label\\": \\"...\\"}. Allowed labels: " + list.join(", ");
+      const schema = {type:"object", properties:{label:{type:"string", enum:list}}, required:["label"]};
+      const out = await api.json([{role:"system", content:sys}, {role:"user", content:String(text || "").slice(0, 2000)}], schema, {temperature:0.1, max_tokens:40, ...opts});
+      return list.includes(out?.label) ? out : {label:list[0]};
+    },
     async *stream(messages, opts = {}){
+      const {signal, ...rest} = opts;
       const q = []; let done = false, wake = null, err = null;
-      call("chat", {messages, ...opts, stream:true}, c => { q.push(c.choices?.[0]?.delta?.content || ""); wake && wake(); }).then(() => { done = true; wake && wake(); }, e => { err = e; done = true; wake && wake(); });
-      while (true){ if (q.length){ const t = q.shift(); if (t) yield t; continue; } if (done){ if (err) throw err; return; } await new Promise(r => wake = r); wake = null; }
+      const req = call("chat", {messages, ...rest, stream:true}, c => { q.push(c.choices?.[0]?.delta?.content || ""); wake && wake(); }, signal);
+      req.then(() => { done = true; wake && wake(); }, e => { err = e; done = true; wake && wake(); });
+      try {
+        while (true){ if (q.length){ const t = q.shift(); if (t) yield t; continue; } if (done){ if (err) throw err; return; } await new Promise(r => wake = r); wake = null; }
+      } finally { if (!done && req._czId){ pending.delete(req._czId); parent.postMessage({cz:1, abort:req._czId}, "*"); } }
     },
     info: () => call("info"),
     player: () => call("player"),
@@ -47,12 +75,25 @@ const SHIM = `(() => {
     save: (slot, data) => call("save", {slot, data}),
     load: slot => call("load", {slot})
   };
+  Object.defineProperty(window, "cartridge", {value:Object.freeze(api), writable:false, configurable:false});
 })();`;
-function gameDoc(html){
-  const head = `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${GAME_CSP}"><script>${SHIM}<\/script>`;
-  if (/<head[^>]*>/i.test(html)) return html.replace(/<head[^>]*>/i, m => m + head);
-  if (/<html[^>]*>/i.test(html)) return html.replace(/<html[^>]*>/i, m => m + "<head>" + head + "</head>");
-  return "<!DOCTYPE html><html><head>" + head + "</head><body>" + html + "</body></html>";
+
+/* Inject CSP + SHIM before any script or comment can execute or confuse tag matching. */
+function gameDoc(html, opts = {}){
+  const raw = String(html || "");
+  const csp = (opts.strict ?? !gameUsesCdn(raw)) ? GAME_CSP_STRICT : GAME_CSP_CDN;
+  const head = `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><script>${SHIM}<\/script>`;
+  // Strip any leading DOCTYPE so we always place CSP + SHIM first in the document stream
+  const cleaned = raw.replace(/^\s*<!doctype[^>]*>/i, "");
+  // If <head> appears before any <script> and outside comments, insert inside <head>; otherwise prepend directly
+  const noComments = cleaned.replace(/<!--[\s\S]*?-->/g, m => " ".repeat(m.length));
+  const headM = /<head[^>]*>/i.exec(noComments);
+  const scriptM = /<script\b/i.exec(noComments);
+  if (headM && (!scriptM || headM.index < scriptM.index)){
+    const at = headM.index + headM[0].length;
+    return "<!DOCTYPE html>" + cleaned.slice(0, at) + head + cleaned.slice(at);
+  }
+  return "<!DOCTYPE html><head>" + head + "</head>" + cleaned;
 }
 
 /* ---------- storage: uploads live in this browser (IndexedDB) ---------- */
@@ -69,10 +110,29 @@ const refreshGames = async () => { MY_GAMES = await GDB.all(); MY_GAMES.sort((a,
 const allGames = () => [...BUNDLED_GAMES.map(g => ({...g, bundled:true})), ...COMMUNITY_GAMES, ...MY_GAMES];
 
 /* ---------- the bridge: parent side ---------- */
-const BR = {frame:null, game:null, q:Promise.resolve(), running:null, calls:0, tokens:0, waiters:[]};
-function waitRuntime(){ if (S.loaded) return Promise.resolve(); showGameGate(true); return new Promise(r => BR.waiters.push(r)); }
-function runtimeReady(){ showGameGate(false); BR.waiters.splice(0).forEach(r => r()); }
-function showGameGate(on){ const g = $("#gGate"); if (!g) return; g.hidden = !on; if (on){ const k = DB.rt; $("#gGateTxt").textContent = S.gpu ? `This game runs on the ${RT[k].name} runtime: ${RT[k].model}, ${gbOf(k)} GB, downloaded once and cached.` : "This browser doesn't support WebGPU, so the game can't run its model here."; $("#gGateBtn").hidden = !S.gpu; $("#gGateBtn").textContent = S.cached[k] ? "Start runtime" : "Install and play"; } }
+const BR = {frame:null, game:null, q:Promise.resolve(), running:null, calls:0, tokens:0, waiters:[], session:0, log:[]};
+function stopGame(){
+  BR.session++;
+  if (BR.running != null){ try { S.engine?.interruptGenerate(); } catch {} BR.running = null; }
+  BR.waiters.splice(0).forEach(r => r(false));
+  if (BR.frame){ BR.frame.remove(); BR.frame = null; }
+  showGameGate(false);
+}
+function waitRuntime(sess){
+  if (S.loaded) return Promise.resolve(true);
+  showGameGate(true);
+  return new Promise(r => BR.waiters.push(ok => r(ok !== false && sess === BR.session)));
+}
+function runtimeReady(){ showGameGate(false); BR.waiters.splice(0).forEach(r => r(true)); }
+function showGameGate(on){
+  const g = $("#gGate"); if (!g) return; g.hidden = !on;
+  if (on){
+    const k = DB.rt, isLoc = !!RT[k]?.local;
+    $("#gGateTxt").textContent = isLoc ? `This game will talk to your local server (${DB.local.url}).` : S.gpu ? `This game runs on the ${RT[k].name} runtime: ${RT[k].model}, ${gbOf(k)} GB, downloaded once and cached.` : "This browser doesn't support WebGPU. Connect a local Ollama / LM Studio server instead.";
+    $("#gGateBtn").hidden = !canUseRt(k);
+    $("#gGateBtn").textContent = isLoc ? "Connect local server" : S.cached[k] ? "Start runtime" : "Install and play";
+  }
+}
 function cleanChat(b){
   if (!b || !Array.isArray(b.messages) || !b.messages.length) throw {status:400, message:"messages must be a non-empty array"};
   const text = c => typeof c === "string" ? c : Array.isArray(c) ? c.map(p => typeof p === "string" ? p : p?.text || "").join("\n") : String(c ?? "");
@@ -92,37 +152,77 @@ function cleanChat(b){
   return req;
 }
 function mockCompletion(req){
-  const fake = sc => { const o = {}; for (const [k, v] of Object.entries(sc?.properties || {})) o[k] = v.type === "integer" || v.type === "number" ? 7 : v.type === "boolean" ? true : v.type === "array" ? [] : v.type === "object" ? fake(v) : "demo"; return o; };
+  const fake = sc => {
+    const o = {};
+    for (const [k, v] of Object.entries(sc?.properties || {})){
+      if (Array.isArray(v.enum) && v.enum.length) o[k] = v.enum[0];
+      else o[k] = v.type === "integer" || v.type === "number" ? 7 : v.type === "boolean" ? true : v.type === "array" ? [] : v.type === "object" ? fake(v) : "demo";
+    }
+    return o;
+  };
   if (req.response_format){ let sc = null; try { sc = req.response_format.schema ? JSON.parse(req.response_format.schema) : null; } catch {} return JSON.stringify(sc ? fake(sc) : {demo:true, note:"Scripted reply: no model in this preview."}); }
-  const t = pick(["The machine whirs. A scripted fortune rolls out: no model is running in this preview.", "Demo mode: in the playable version, the model on your own GPU writes this reply.", "Somewhere a small model would be thinking very hard right now."]);
-  return t;
+  return pick(["The machine whirs. A scripted fortune rolls out: no model is running in this preview.", "Demo mode: in the playable version, the model on your own GPU writes this reply.", "Somewhere a small model would be thinking very hard right now."]);
 }
-async function bridgeHandle(m, reply){
-  if (m.path === "models") return reply("done", {object:"list", data:ORDER.map(k => ({id:k, object:"model", owned_by:"cartridge-zone", model:RT[k].model, ready:S.loaded === k}))});
-  if (m.path === "info") return reply("done", {runtime:S.loaded, model:S.loaded ? RT[S.loaded].model : null, demo:MOCK});
+function logBridge(entry){
+  BR.log.unshift(entry);
+  if (BR.log.length > 30) BR.log.length = 30;
+  renderInspector();
+}
+function renderInspector(){
+  const el = $("#gInspList"), cnt = $("#gInspCount");
+  if (!el) return;
+  if (cnt) cnt.textContent = BR.log.length ? `(${BR.log.length})` : "";
+  el.innerHTML = BR.log.length ? BR.log.map(x => `<details class="inspitem ${x.err ? "err" : ""}">
+    <summary><span><b>${esc(x.path)}</b>${x.stream ? " · stream" : ""}${x.json ? " · json" : ""}</span><span class="small">${x.ms} ms · ${x.tokens || 0} tok · ${x.err ? "error" : "ok"}</span></summary>
+    <div class="inspbody">
+      ${x.req ? `<div><b>Request</b><pre>${esc(JSON.stringify(x.req, null, 2).slice(0, 2000))}</pre></div>` : ""}
+      <div><b>${x.err ? "Error" : "Response"}</b><pre>${esc(String(x.err || x.res || "").slice(0, 2000))}</pre></div>
+    </div>
+  </details>`).join("") : `<p class="small">No model calls yet. Interact with the game to inspect prompts, responses, latency and errors.</p>`;
+}
+async function bridgeHandle(m, reply, sess){
+  if (m.path === "models") return reply("done", {object:"list", data:ORDER.map(k => ({id:k, object:"model", owned_by:"cartridge-zone", model:RT[k].local ? (S.localModel || DB.local.model || RT[k].model) : RT[k].model, ready:S.loaded === k}))});
+  if (m.path === "info") return reply("done", {runtime:S.loaded, model:S.loaded ? (RT[S.loaded].local ? S.localModel : RT[S.loaded].model) : null, provider:MOCK ? "demo" : RT[S.loaded]?.local ? "local" : "webllm", demo:MOCK, recommended:BR.game?.runtime || "pocket", cached:{...S.cached}});
   if (["player", "medal", "score", "save", "load"].includes(m.path)) return reply("done", gameApi(m.path, m.body || {}));
   if (m.path !== "chat") return reply("error", {status:404, message:"Unknown endpoint"});
-  let req; try { req = cleanChat(m.body); } catch (e) { return reply("error", e); }
+  let req; try { req = cleanChat(m.body); } catch (e) { logBridge({path:"chat", ms:0, err:e.message, req:m.body}); return reply("error", e); }
   BR.q = BR.q.then(async () => {
+    if (sess !== BR.session) return;
     BR.running = m.id; BR.calls++;
+    const t0 = performance.now(); let outTxt = "", outTok = 0;
     try {
-      if (!MOCK) await waitRuntime();
+      if (!MOCK){ const ok = await waitRuntime(sess); if (!ok || sess !== BR.session) return; }
       const created = Math.floor(Date.now() / 1000), model = S.loaded || "demo";
       if (MOCK){
-        const t = mockCompletion(req);
-        if (req.stream){ for (const w of t.split(/(?<=\s)/)){ await sleep(25); reply("chunk", {id:"cz-" + m.id, object:"chat.completion.chunk", created, model, choices:[{index:0, delta:{content:w}, finish_reason:null}]}); } return reply("done", {}); }
+        const t = mockCompletion(req); outTxt = t;
+        if (req.stream){ for (const w of t.split(/(?<=\s)/)){ if (sess !== BR.session) return; await sleep(25); reply("chunk", {id:"cz-" + m.id, object:"chat.completion.chunk", created, model, choices:[{index:0, delta:{content:w}, finish_reason:null}]}); } logBridge({path:"chat", stream:true, json:!!req.response_format, ms:Math.round(performance.now() - t0), tokens:0, req:req.messages, res:outTxt}); return reply("done", {}); }
+        logBridge({path:"chat", json:!!req.response_format, ms:Math.round(performance.now() - t0), tokens:0, req:req.messages, res:outTxt});
         return reply("done", {id:"cz-" + m.id, object:"chat.completion", created, model, choices:[{index:0, message:{role:"assistant", content:t}, finish_reason:"stop"}], usage:{prompt_tokens:0, completion_tokens:0, total_tokens:0}});
       }
       if (req.stream){
         const stream = await S.engine.chat.completions.create(req);
-        for await (const ch of stream){ reply("chunk", {...ch, model}); if (ch.usage){ addTokens(ch.usage.completion_tokens || 0, ch.usage.extra?.decode_tokens_per_s); BR.tokens += ch.usage.completion_tokens || 0; } }
+        for await (const ch of stream){
+          if (sess !== BR.session){ try { S.engine?.interruptGenerate(); } catch {} return; }
+          const d = ch.choices?.[0]?.delta?.content; if (d) outTxt += d;
+          reply("chunk", {...ch, model});
+          if (ch.usage){ outTok = ch.usage.completion_tokens || outTok; addTokens(ch.usage.completion_tokens || 0, ch.usage.extra?.decode_tokens_per_s); BR.tokens += ch.usage.completion_tokens || 0; }
+        }
+        logBridge({path:"chat", stream:true, json:!!req.response_format, ms:Math.round(performance.now() - t0), tokens:outTok, req:req.messages, res:outTxt});
         return reply("done", {});
       }
       const r = await S.engine.chat.completions.create(req);
-      addTokens(r.usage?.completion_tokens || 0, r.usage?.extra?.decode_tokens_per_s); BR.tokens += r.usage?.completion_tokens || 0;
+      if (sess !== BR.session) return;
+      outTok = r.usage?.completion_tokens || 0; outTxt = r.choices?.[0]?.message?.content || "";
+      addTokens(outTok, r.usage?.extra?.decode_tokens_per_s); BR.tokens += outTok;
+      logBridge({path:"chat", json:!!req.response_format, ms:Math.round(performance.now() - t0), tokens:outTok, req:req.messages, res:outTxt});
       reply("done", {...r, model});
-    } catch (e) { console.error(e); reply("error", {status:500, message:String(e?.message || e)}); }
-    finally { BR.running = null; renderGameStats(); }
+    } catch (e) {
+      if (sess !== BR.session) return;
+      console.error(e);
+      logBridge({path:"chat", stream:!!req.stream, json:!!req.response_format, ms:Math.round(performance.now() - t0), tokens:outTok, req:req.messages, err:String(e?.message || e)});
+      reply("error", {status:500, message:String(e?.message || e)});
+    }
+    finally { if (BR.running === m.id) BR.running = null; renderGameStats(); }
   });
 }
 /* The Newgrounds.io-style API: player, medals, scoreboards and save slots, kept per game in this browser. */
@@ -155,24 +255,28 @@ addEventListener("message", e => {
   if (!BR.frame || e.source !== BR.frame.contentWindow) return;
   const m = e.data; if (!m || m.cz !== 1) return;
   if (m.abort){ if (BR.running === m.abort) try { S.engine?.interruptGenerate(); } catch {} return; }
-  const win = e.source;
-  bridgeHandle(m, (type, data) => win.postMessage(type === "error" ? {cz:1, id:m.id, type, error:{status:data.status || 500, message:data.message || String(data)}} : {cz:1, id:m.id, type, data}, "*"));
+  const win = e.source, sess = BR.session;
+  bridgeHandle(m, (type, data) => { if (sess !== BR.session || !BR.frame) return; try { win.postMessage(type === "error" ? {cz:1, id:m.id, type, error:{status:data.status || 500, message:data.message || String(data)}} : {cz:1, id:m.id, type, data}, "*"); } catch {} }, sess);
 });
 function renderGameStats(){ const el = $("#gStats"); if (el) el.textContent = `${BR.calls} model ${BR.calls === 1 ? "call" : "calls"} · ${BR.tokens.toLocaleString()} tokens on this device`; }
 
 /* ---------- playing an uploaded game ---------- */
 async function playGame(g){
+  stopGame();
   if (!g.html && g.path){ try { const r = await fetch(g.path); if (!r.ok) throw 0; g.html = (await r.text()).slice(0, MAX_GAME * 2); } catch { toast("Couldn't load that game."); location.hash = "#portal"; return; } }
-  BR.game = g; BR.calls = 0; BR.tokens = 0;
+  const usesCdn = gameUsesCdn(g.html);
+  BR.game = g; BR.calls = 0; BR.tokens = 0; BR.log = [];
   $("#gActs").innerHTML = (g.shared ? `<button type="button" class="ok sm" data-savegame>Save to your games</button>` : "") + `<button type="button" class="ghost sm" data-sharegame>Copy play link</button>`;
   $("#gTitle").textContent = g.title; $("#gKick").textContent = `Uploaded game${g.author ? " · by " + g.author : ""}`;
   $("#gInfo").textContent = g.blurb || "";
   if (g.community && g.issue) $("#gKick").innerHTML = `Community game · by ${esc(g.author)} · <a href="${REPO_URL}/issues/${g.issue}" target="_blank" rel="noopener">submission</a>`;
+  const badge = $("#gNetBadge");
+  if (badge) badge.innerHTML = usesCdn ? `<span class="dot" style="background:var(--or2)"></span>Sandboxed · CDN scripts` : `<span class="dot y"></span>Strict offline · no network`;
   const holder = $("#gFrameWrap"); holder.querySelector("iframe")?.remove();
   const f = document.createElement("iframe");
   f.setAttribute("sandbox", "allow-scripts allow-forms allow-modals allow-pointer-lock"); f.setAttribute("title", g.title); f.setAttribute("referrerpolicy", "no-referrer");
-  f.srcdoc = gameDoc(g.html); holder.prepend(f); BR.frame = f;
-  renderGameStats(); showGameGate(false);
+  f.srcdoc = gameDoc(g.html, {strict:!usesCdn}); holder.prepend(f); BR.frame = f;
+  renderGameStats(); renderInspector(); showGameGate(false);
 }
 
 /* ---------- upload page ---------- */
@@ -182,12 +286,18 @@ function setDraft(html, name){
   const t = (html.match(/<title[^>]*>([^<]{1,80})<\/title>/i) || [])[1];
   DRAFT = {html}; $("#uHtml").value = html.length > 200000 ? "" : html; $("#uHtml").placeholder = html.length > 200000 ? `${name || "File"} loaded (${kb(new Blob([html]).size)}). Too large to show here.` : $("#uHtml").placeholder;
   if (t && !$("#uTitle").value) $("#uTitle").value = t.trim();
-  $("#uStatus").textContent = `${name ? name + ": " : ""}${kb(new Blob([html]).size)} · ${/v1\/chat\/completions|cartridge\.(chat|stream)/.test(html) ? "uses the model API" : "doesn't call the model API yet"}`;
+  const usesApi = /v1\/chat\/completions|cartridge\.(chat|stream|json|classify)/.test(html);
+  const cdn = gameUsesCdn(html);
+  $("#uStatus").textContent = `${name ? name + ": " : ""}${kb(new Blob([html]).size)} · ${usesApi ? "uses the model API" : "doesn't call the model API yet"} · ${cdn ? "loads CDN scripts" : "strict offline"}`;
 }
 function draftGame(){
   const html = DRAFT?.html || $("#uHtml").value; if (!html.trim()) { toast("Add an HTML file or paste some HTML first"); return null; }
   const title = $("#uTitle").value.trim() || "Untitled game";
-  return {id:$("#uForm").dataset.id || "g-" + title.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 30) + "-" + Date.now().toString(36), title:title.slice(0, 60), author:$("#uAuthor").value.trim().slice(0, 40), blurb:$("#uBlurb").value.trim().slice(0, 160), html, genre:$("#uGenre").value, added:Date.now(), colors:["#1a1d2b", "#7c5cff", "#b6f23a"], motif:"disk"};
+  const tags = ($("#uTags")?.value || "").split(",").map(t => t.trim().toLowerCase().replace(/[^a-z0-9-]/g, "")).filter(Boolean).slice(0, 5);
+  const colors = [$("#uCol0")?.value || "#1a1d2b", $("#uCol1")?.value || "#7c5cff", $("#uCol2")?.value || "#b6f23a"];
+  const motif = MOTIFS.includes($("#uMotif")?.value) ? $("#uMotif").value : "disk";
+  const runtime = RUNTIME_IDS.includes($("#uRuntime")?.value) ? $("#uRuntime").value : "pocket";
+  return {id:$("#uForm").dataset.id || "g-" + title.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 30) + "-" + Date.now().toString(36), title:title.slice(0, 60), author:$("#uAuthor").value.trim().slice(0, 40), blurb:$("#uBlurb").value.trim().slice(0, 160), html, genre:$("#uGenre").value, tags, runtime, colors, motif, added:Date.now()};
 }
 $("#uFile").onchange = async e => { const f = e.target.files[0]; if (f) setDraft(await f.text(), f.name); e.target.value = ""; };
 $("#uDrop").addEventListener("dragover", e => { e.preventDefault(); $("#uDrop").classList.add("over"); });
@@ -206,3 +316,4 @@ $("#gActs").onclick = async e => {
 };
 $("#uSubmit").onclick = () => { const g = draftGame(); if (g) submitGame(g); };
 $("#uShare").onclick = () => { const g = draftGame(); if (g) shareGameLink(g); };
+$("#gInspClear")?.addEventListener("click", () => { BR.log = []; renderInspector(); });

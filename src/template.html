@@ -82,7 +82,9 @@ h1{font-size:clamp(30px,4.6vw,50px)}h2{font-size:clamp(22px,2.6vw,30px)}
 .play{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:18px;align-items:start}
 .stage{background:var(--p1);border:2px solid #000;box-shadow:0 0 0 1px var(--line);border-radius:10px;overflow:hidden;display:flex;flex-direction:column;min-height:560px}
 .sthd{display:flex;gap:14px;align-items:center;padding:12px 14px;background:var(--p2);border-bottom:1px solid var(--line)}
-.sthd .pic{width:86px;flex:none;aspect-ratio:16/9;border-radius:5px;overflow:hidden;position:relative;border:2px solid #000}.sthd .pic svg{position:absolute;inset:0;width:100%;height:100%}
+.sthd .pic{width:64px;flex:none;aspect-ratio:1/1;border-radius:10px;overflow:hidden;position:relative;border:2px solid #000;background:#0e0f12}.sthd .pic svg{position:absolute;inset:0;width:100%;height:100%}
+.sthd .pic.pop{animation:pop .32s cubic-bezier(.25,1.5,.5,1)}
+@keyframes pop{0%{transform:scale(.9)}55%{transform:scale(1.08)}100%{transform:scale(1)}}
 .sthd h2{font-size:clamp(19px,2.2vw,24px)}
 .log{flex:1;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:12px;max-height:62vh;min-height:320px}
 .msg{max-width:84%;padding:10px 14px;border-radius:12px;white-space:pre-wrap;overflow-wrap:anywhere}
@@ -122,7 +124,6 @@ h1{font-size:clamp(30px,4.6vw,50px)}h2{font-size:clamp(22px,2.6vw,30px)}
 .big{font:clamp(34px,7vw,52px)/1 Bungee,sans-serif}
 .rate{display:flex;gap:2px}.rate button{min-height:44px;width:44px;padding:0;font-size:26px;background:transparent;box-shadow:none;color:var(--line)}.rate button.on{color:var(--or2)}
 /* editor */
-.ed{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:20px;align-items:start}
 .fs{display:grid;gap:14px;background:var(--p1);border:1px solid var(--line);border-radius:10px;padding:18px}
 .g2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .g4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
@@ -221,6 +222,13 @@ button.sm{min-height:36px;font-size:15px;padding:0 12px}
 .avpart{margin-bottom:10px}.avopts{display:flex;gap:6px;flex-wrap:wrap}.avo{min-height:38px;padding:4px 10px;font:600 14px Barlow,sans-serif;display:grid;gap:2px;justify-items:center;background:var(--p2)}.avo.on{box-shadow:inset 0 0 0 2px var(--or)}.avo small{font-size:11px;color:var(--dim)}.sw2{display:block;width:22px;height:22px;border-radius:50%}
 .brow{display:flex;justify-content:space-between;border-top:1px solid var(--line);padding:6px 0}.brow a{color:var(--ink)}
 .onbp{width:min(620px,100%);display:grid;gap:14px;padding:24px}.onbp h2{font-size:clamp(22px,3vw,30px)}.onbpicks{display:grid;gap:8px}
+.noteitem{border-top:1px solid var(--line);padding:6px 0;display:grid;gap:2px}.noteitem:first-child{border-top:0;padding-top:0}.noteitem b{font:700 14px "Barlow Condensed",sans-serif;color:var(--or2)}
+.overbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:12px 14px;background:var(--p2);border-top:2px solid var(--lime)}
+.insp{margin-top:12px;background:var(--p1);border:1px solid var(--line);border-radius:10px;padding:10px 14px}
+.insp>summary{font:700 15px/1.2 "Barlow Condensed",sans-serif;color:var(--ink)}
+.inspitem{border-top:1px solid var(--line);padding:6px 0}.inspitem.err>summary{color:var(--red)}
+.inspitem>summary{display:flex;justify-content:space-between;gap:10px;font-size:14px}
+.inspbody{display:grid;gap:8px;margin-top:6px}.inspbody pre{background:#0e0f12;border:1px solid var(--line);border-radius:6px;padding:8px;font:12px/1.4 ui-monospace,Menlo,monospace;margin:4px 0 0;overflow-x:auto;max-height:220px}
 @media(max-width:900px){.ihero,.icols{grid-template-columns:minmax(0,1fr)}.mechip span{display:none}}
 @media(max-width:600px){.hd{gap:6px 12px}.logo{font-size:21px;flex:1}nav{order:3;flex:1 1 100%}.cost .chip:first-child,.rti label[for=rtSel]{display:none}.rti{gap:8px 10px}.rt select{flex:1;min-width:0}}
 </style>
@@ -244,6 +252,9 @@ button.sm{min-height:36px;font-size:15px;padding:0 12px}
     <label for="rtSel" style="margin:0">Runtime</label>
     <select id="rtSel"></select>
     <button class="go" id="rtBtn">Install</button>
+    <button class="ghost sm" id="localCfgBtn" hidden>Configure</button>
+    <button class="ghost sm" id="cacheBtn">Storage</button>
+    <button class="ghost sm" id="muteBtn" aria-label="Toggle sound">🔊 Sound on</button>
   </span>
   <div class="bar" id="bar"><i id="barI"></i></div>
   <span class="cost"><span class="chip">Tokens made on this device: <b id="tokN">0</b></span><span class="chip">Server cost: <b>$0.00</b></span><span class="chip" id="tpsChip" hidden><b id="tps">0</b> tok/s</span></span>
@@ -273,16 +284,24 @@ button.sm{min-height:36px;font-size:15px;padding:0 12px}
       <div class="stage">
         <div class="sthd"><div class="pic" id="pPic"></div><div style="flex:1"><div class="kick" id="pKick"></div><h2 id="pTitle"></h2></div><a href="#portal" class="small">Exit</a></div>
         <div class="sharebar" id="pShare" hidden></div>
+        <div class="sharebar" id="rtWarn" hidden></div>
         <div class="log" id="log" aria-live="polite"></div>
         <div class="inp" id="inp">
           <div class="sugg" id="sugg"></div>
           <form id="form"><textarea id="txt" rows="1" placeholder="Say or do something…" aria-label="Your move"></textarea><button class="go" id="send" type="submit">Send</button></form>
         </div>
-        <div class="gate" id="gate" hidden><b>This cart needs the runtime.</b><span class="small" id="gateTxt"></span><button class="go" id="gateBtn">Install and play</button></div>
+        <div class="overbar" id="overBar" hidden>
+          <span class="small" style="flex:1">Scene finished.</span>
+          <button type="button" class="go sm" id="overAgain">Play again</button>
+          <button type="button" class="ghost sm" id="overResult">View result</button>
+          <a href="#portal"><button type="button" class="ghost sm" tabindex="-1">Front page</button></a>
+        </div>
+        <div class="gate" id="gate" hidden><b>This cart needs a runtime.</b><span class="small" id="gateTxt"></span><div class="row"><button class="go" id="gateBtn">Install and play</button><button class="ghost" id="gateLocalBtn" hidden>Use local server</button></div></div>
       </div>
       <aside class="rail">
         <div class="panel"><h4>Turn</h4><div class="turns" id="turns">1 / 10</div></div>
         <div class="panel"><h4>Meters</h4><div id="meters"></div></div>
+        <div class="panel" id="notesPanel" hidden><h4>Notebook</h4><div id="notesList"></div></div>
         <div class="panel"><h4>How to play</h4><div id="howTo"></div></div>
         <div class="panel"><h4>Medals</h4><div id="medalList" class="mlist"></div></div>
         <div class="panel"><h4>Cartridge</h4><div class="small" id="cartInfo"></div></div>
@@ -321,6 +340,8 @@ button.sm{min-height:36px;font-size:15px;padding:0 12px}
         <div><label for="uHtml">Or paste the HTML</label><textarea id="uHtml" rows="8" spellcheck="false" style="font:12px/1.4 ui-monospace,Menlo,monospace" placeholder="<!DOCTYPE html>…"></textarea><div class="hint" id="uStatus"></div></div>
         <div class="g2"><div><label for="uTitle">Title</label><input id="uTitle" maxlength="60"></div><div><label for="uAuthor">Made by</label><input id="uAuthor" maxlength="40"></div></div>
         <div class="g2"><div><label for="uBlurb">One-line pitch</label><input id="uBlurb" maxlength="160"></div><div><label for="uGenre">Category</label><select id="uGenre"><option value="roleplay">Roleplay</option><option value="dating">Dating sim</option><option value="mystery">Mystery</option><option value="tabletop">Tabletop</option></select></div></div>
+        <div class="g3"><div><label for="uTags">Tags (comma-separated)</label><input id="uTags" placeholder="arcade, sci-fi, puzzle" maxlength="100"></div><div><label for="uRuntime">Built for</label><select id="uRuntime"><option value="pocket">Pocket (1B)</option><option value="desk">Desk (3B)</option><option value="tower">Tower (8B)</option></select></div><div><label for="uMotif">Cover motif</label><select id="uMotif"><option value="disk">Disk</option><option value="train">Train</option><option value="fang">Fang</option><option value="bridge">Bridge</option><option value="bazaar">Bazaar</option><option value="cafe">Cafe</option><option value="castle">Castle</option><option value="forest">Forest</option></select></div></div>
+        <div class="g3"><div><label for="uCol0">Background</label><input id="uCol0" type="color" class="sw" value="#1a1d2b"></div><div><label for="uCol1">Main colour</label><input id="uCol1" type="color" class="sw" value="#7c5cff"></div><div><label for="uCol2">Accent colour</label><input id="uCol2" type="color" class="sw" value="#b6f23a"></div></div>
         <div class="row"><button type="button" class="go" id="uTest">Play test</button><button type="button" class="ok" id="uSave">Save to your games</button><button type="button" class="ghost" id="uLoadExample">Load the example</button></div>
         <div class="row"><button type="button" class="ghost sm" id="uShare">Copy play link</button><button type="button" class="ghost sm" id="uSubmit">Submit to the shelf</button></div>
         <p class="note">Uploaded games are saved in this browser. To share one, send the .html file; it runs for anyone who uploads it here.</p>
@@ -346,7 +367,9 @@ const r = await ai.chat.completions.create({
   model: "pocket", messages: [{role: "user", content: "Hi"}] });</code></pre>
         <h4>The built-in helper</h4>
 <pre><code>const line = await cartridge.chat(messages, {max_tokens: 60});
-for await (const t of cartridge.stream(messages)) out.textContent += t;</code></pre>
+const data = await cartridge.json(messages, schema);
+const {label} = await cartridge.classify(input, ["fight","flee","talk"]);
+for await (const t of cartridge.stream(messages, {signal})) out.textContent += t;</code></pre>
         <h4>Medals, scoreboards and saves</h4>
 <pre><code>const me = await cartridge.player();   // {name, level, avatar}
 await cartridge.unlockMedal("first-win",
@@ -356,7 +379,7 @@ await cartridge.save("slot1", {level: 3}); // up to 10 slots
 const progress = await cartridge.load("slot1");</code></pre>
         <p class="small">Medals count toward the player's level and show on their profile and your game's page. Points are 5, 10, 25, 50 or 100.</p>
         <h4>House rules</h4>
-        <ul><li>Games run sealed off: no network, no cookies, no access to this site. Only the model and public script CDNs (jsDelivr, unpkg, esm.sh, cdnjs) are reachable, so a game can't send players' words anywhere.</li><li>Inline your images and sounds as data URLs.</li><li>Replies are capped at 1,024 tokens, and one request runs at a time.</li><li>Small models are great at short in-character lines and bad at keeping score. Keep numbers in your own code.</li></ul>
+        <ul><li>Games that don't import external scripts run in <b>strict offline</b> CSP (zero network access). Games that import from public script CDNs (jsDelivr, unpkg, esm.sh, cdnjs) are labeled clearly and still have <code>connect-src 'none'</code>, no cookies, and no access to this site.</li><li>Inline your images and sounds as data URLs for strict offline mode.</li><li>Replies are capped at 1,024 tokens, and one request runs at a time.</li><li>Small models are great at short in-character lines and bad at keeping score. Keep numbers in your own code.</li></ul>
         <div class="row"><button type="button" class="sm" id="uStarter">Copy the starter template</button></div>
       </div>
     </div>
@@ -366,11 +389,12 @@ const progress = await cartridge.load("slot1");</code></pre>
   <section class="view" id="v-me"><h1 style="margin-bottom:14px">Your profile</h1><div id="meBody"></div></section>
 
   <section class="view" id="v-game">
-    <div class="sthd gh"><div style="flex:1"><div class="kick" id="gKick"></div><h2 id="gTitle"></h2><div class="small" id="gInfo"></div></div><div class="row" id="gActs"></div><span class="chip"><span class="dot y"></span>Sandboxed · no network</span><a href="#portal" class="small">Exit</a></div>
+    <div class="sthd gh"><div style="flex:1"><div class="kick" id="gKick"></div><h2 id="gTitle"></h2><div class="small" id="gInfo"></div></div><div class="row" id="gActs"></div><span class="chip" id="gNetBadge"><span class="dot y"></span>Strict offline · no network</span><a href="#portal" class="small">Exit</a></div>
     <div class="gwrap" id="gFrameWrap">
       <div class="ggate" id="gGate" hidden><div class="endc"><div class="kick">This game wants to use the model</div><p class="lede" id="gGateTxt"></p><button class="go" id="gGateBtn">Install and play</button></div></div>
     </div>
     <div class="small" id="gStats" style="margin-top:8px"></div>
+    <details class="insp" id="gInsp"><summary>Model inspector <span class="small" id="gInspCount"></span></summary><div class="row" style="margin:8px 0"><button type="button" class="ghost sm" id="gInspClear">Clear log</button></div><div id="gInspList"></div></details>
   </section>
 </main>
 <footer><div class="wrap">To run the real version: save the file, run <code>python3 -m http.server 8000</code> in its folder, then open <code>localhost:8000/cartridge-zone.html</code> in Chrome, Edge, or Safari 26+.<br>Prototype. Models run through <a href="https://github.com/mlc-ai/web-llm">WebLLM</a> on WebGPU; weights come from Hugging Face and are cached by your browser. Ratings and plays are stored only in this browser.</div></footer>
@@ -385,6 +409,9 @@ const progress = await cartridge.load("slot1");</code></pre>
 <div class="mtoasts" id="mtoasts" aria-live="polite"></div>
 <div class="dlg" id="onb" hidden role="dialog" aria-modal="true"><div class="panel onbp" id="onbBody"></div></div>
 <div class="dlg" id="shareDlg" hidden role="dialog" aria-modal="true" aria-labelledby="shareDlgT"><div class="panel"><h4 id="shareDlgT">Copy this link</h4><textarea id="shareDlgIn" rows="4" readonly style="font:12px/1.4 ui-monospace,Menlo,monospace"></textarea><div class="row" style="margin-top:8px"><button type="button" class="sm" id="shareDlgClose">Done</button></div></div></div>
+<div class="dlg" id="cacheDlg" hidden role="dialog" aria-modal="true" aria-labelledby="cacheDlgT"><div class="panel" style="display:grid;gap:10px"><h4 id="cacheDlgT" style="margin:0">Model storage &amp; cache</h4><div id="cacheBody"></div><div class="row"><button type="button" class="sm" id="cacheClose">Done</button></div></div></div>
+<div class="dlg" id="localDlg" hidden role="dialog" aria-modal="true" aria-labelledby="localDlgT"><div class="panel" style="display:grid;gap:10px"><h4 id="localDlgT" style="margin:0">Local OpenAI-compatible server</h4><p class="small" style="margin:0">Point Cartridge Zone at Ollama (<code>http://localhost:11434/v1</code>) or LM Studio (<code>http://localhost:1234/v1</code>). Works even without WebGPU. Enable CORS on your server (e.g. <code>OLLAMA_ORIGINS=*</code>).</p><div><label for="locUrl">Base URL</label><input id="locUrl" placeholder="http://localhost:11434/v1"></div><div><label for="locModel">Model name (leave blank to auto-pick)</label><input id="locModel" placeholder="llama3.2"></div><div><label for="locKey">API key (optional)</label><input id="locKey" type="password" placeholder="Optional"></div><div class="small" id="locStatus"></div><div class="row"><button type="button" class="ghost sm" id="locTest">Test &amp; list models</button><button type="button" class="go sm" id="locSave">Save &amp; connect</button><button type="button" class="sm" id="locClose">Cancel</button></div></div></div>
+<div class="dlg" id="confirmDlg" hidden role="dialog" aria-modal="true" aria-labelledby="confirmT"><div class="panel" style="display:grid;gap:12px"><h4 id="confirmT" style="margin:0">Confirm</h4><p class="small" id="confirmP" style="margin:0"></p><div class="row"><button type="button" class="go sm" id="confirmOk">Restore profile</button><button type="button" class="ghost sm" id="confirmNo">Cancel</button></div></div></div>
 
 <script type="module" id="app">
 {

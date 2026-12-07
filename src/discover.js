@@ -1,9 +1,23 @@
 /* ---------- discovery: browse, search, sort, game pages, creator pages, community votes ---------- */
 let BROWSE = {q:"", sort:"featured", tag:""};
-/* Votes and reviews for community items live on their GitHub submission issues (reactions and comments). */
-let VOTES = {};
+/* Votes and reviews: prefer static community/stats.json (written by GitHub Actions, 0 API rate limits), fall back to GitHub API. */
+let VOTES = {}, REVIEWS = {};
 async function loadVotes(){
   if (PREVIEW || !COMMUNITY_OK) return;
+  try {
+    const rs = await fetch("community/stats.json", {cache:"no-cache"});
+    if (rs.ok){
+      const st = await rs.json();
+      if (st && st.issues){
+        VOTES = {}; REVIEWS = {};
+        for (const [n, d] of Object.entries(st.issues)){
+          VOTES[n] = {up:+d.up || 0, down:+d.down || 0, comments:+d.comments || 0};
+          if (Array.isArray(d.reviews)) REVIEWS[n] = d.reviews;
+        }
+        return;
+      }
+    }
+  } catch {}
   try { const c = JSON.parse(localStorage.getItem("cz-votes") || "null"); if (c && Date.now() - c.at < 10 * 60e3){ VOTES = c.v; return; } } catch {}
   try {
     const r = await fetch(`https://api.github.com/repos/cpaik/cartridge-zone/issues?labels=submission&state=all&per_page=100`, {headers:{Accept:"application/vnd.github+json"}});
@@ -77,10 +91,13 @@ function renderInfo(id){
 }
 async function loadReviews(n){
   const el = $("#reviews"); if (!el) return;
-  let list = [];
-  try { const r = await fetch(`https://api.github.com/repos/cpaik/cartridge-zone/issues/${n}/comments?per_page=30`); if (r.ok) list = (await r.json()).filter(c => !/\[bot\]$/.test(c.user?.login || "")); } catch {}
+  let list = REVIEWS[n] || null;
+  if (!list){
+    list = [];
+    try { const r = await fetch(`https://api.github.com/repos/cpaik/cartridge-zone/issues/${n}/comments?per_page=30`); if (r.ok) list = (await r.json()).filter(c => !/\[bot\]$/.test(c.user?.login || "")).map(c => ({user:c.user?.login || "player", at:c.created_at, body:String(c.body || "").slice(0, 500)})); } catch {}
+  }
   const url = `${REPO_URL}/issues/${n}`;
-  el.innerHTML = `<h4>Reviews</h4>${list.length ? list.slice(-8).reverse().map(c => `<div class="review"><b>${esc(c.user.login)}</b> <span class="small">${new Date(c.created_at).toLocaleDateString()}</span><p>${esc(String(c.body).slice(0, 500))}</p></div>`).join("") : '<p class="small">No reviews yet. Be the first.</p>'}
+  el.innerHTML = `<h4>Reviews</h4>${list.length ? list.slice(-8).reverse().map(c => `<div class="review"><b>${esc(c.user || c.user?.login || "player")}</b> <span class="small">${new Date(c.at || c.created_at).toLocaleDateString()}</span><p>${esc(String(c.body || "").slice(0, 500))}</p></div>`).join("") : '<p class="small">No reviews yet. Be the first.</p>'}
     <div class="row"><a href="${url}" target="_blank" rel="noopener"><button class="ghost sm" tabindex="-1">Vote ▲▼ on GitHub</button></a><a href="${url}#new_comment_field" target="_blank" rel="noopener"><button class="ghost sm" tabindex="-1">Write a review</button></a></div><p class="small">Votes are reactions (▲ is 👍, ❤️ or 🎉; ▼ is 👎) on the game's submission page.</p>`;
 }
 /* Creator pages */
@@ -109,13 +126,52 @@ function renderMe(){
   $("#meExport").onclick = async () => { const url = siteBase() + "#profile-" + await pack({profile:p, plays:DB.plays, rate:DB.rate}); if (!await copyText(url, "Backup link copied. Open it in the other browser.")) prompt2("Copy your backup link", url); };
 }
 function medalGame(key){ const id = key.split(":")[0]; const it = cartById(id) || allGames().find(x => x.id === id); return it ? it.title : "a game"; }
+function sanitizeProfile(raw){
+  if (!raw || typeof raw !== "object") throw new Error("Invalid profile");
+  const num = (v, a, b, d = 0) => Number.isFinite(+v) ? clamp(Math.floor(+v), a, b) : d;
+  const badKey = k => k === "__proto__" || k === "constructor" || k === "prototype";
+  const av = {};
+  for (const k of ["bg","skin","shape","eyes","mouth","hat","acc"]) av[k] = num(raw.avatar?.[k], 0, (AV[k]?.length || 1) - 1, 0);
+  const medals = {};
+  if (raw.medals && typeof raw.medals === "object"){
+    for (const [k, m] of Object.entries(raw.medals).slice(0, 500)){
+      if (badKey(k) || !/^[a-z0-9_-]{1,64}:[a-z0-9-]{1,32}$/i.test(k) || !m || typeof m !== "object") continue;
+      medals[k] = {at:num(m.at, 0, 9e15, Date.now()), points:[5,10,25,50,100].includes(+m.points) ? +m.points : 10, name:String(m.name || "Medal").slice(0, 40), desc:String(m.desc || "").slice(0, 120)};
+    }
+  }
+  const best = {};
+  if (raw.best && typeof raw.best === "object"){
+    for (const [k, v] of Object.entries(raw.best).slice(0, 500)) if (!badKey(k) && /^[a-z0-9_-]{1,64}$/i.test(k) && Number.isFinite(+v)) best[k] = clamp(+v, -1e6, 1e9);
+  }
+  return {
+    name:String(raw.name || "").trim().slice(0, 24),
+    xp:num(raw.xp, 0, 1e7, 0),
+    avatar:av, medals, best, onboarded:true,
+    stats:{plays:num(raw.stats?.plays, 0, 1e6, 0), wins:num(raw.stats?.wins, 0, 1e6, 0), turns:num(raw.stats?.turns, 0, 1e7, 0), hints:num(raw.stats?.hints, 0, 1e6, 0)}
+  };
+}
+function confirmDialog(title, msg){
+  return new Promise(res => {
+    const dlg = $("#confirmDlg"); if (!dlg) return res(false);
+    $("#confirmT").textContent = title; $("#confirmP").textContent = msg; dlg.hidden = false;
+    const done = ok => { dlg.hidden = true; $("#confirmOk").onclick = null; $("#confirmNo").onclick = null; res(ok); };
+    $("#confirmOk").onclick = () => done(true);
+    $("#confirmNo").onclick = () => done(false);
+  });
+}
 async function importProfile(payload){
-  try { const o = await unpack(payload); if (!o.profile) throw 0;
-    if (!confirm2()) return;
-    DB.profile = Object.assign(PR(), o.profile); DB.plays = Object.assign(DB.plays, o.plays || {}); DB.rate = Object.assign(DB.rate, o.rate || {}); save(); toast("Profile restored"); renderMeChip(); location.hash = "#me";
+  try {
+    const o = await unpack(payload);
+    const next = sanitizeProfile(o.profile);
+    const cur = PR(), curLv = levelOf(cur.xp), nextLv = levelOf(next.xp);
+    const ok = await confirmDialog("Restore profile from backup link?", `Replace "${cur.name || "Player"}" (Lv ${curLv}, ${Object.keys(cur.medals).length} medals) with "${next.name || "Player"}" (Lv ${nextLv}, ${Object.keys(next.medals).length} medals)?`);
+    if (!ok){ location.hash = "#me"; return; }
+    DB.profile = next;
+    if (o.plays && typeof o.plays === "object") for (const [k, v] of Object.entries(o.plays).slice(0, 500)) if (/^[a-z0-9_-]{1,64}$/i.test(k) && Number.isFinite(+v)) DB.plays[k] = clamp(Math.floor(+v), 0, 1e6);
+    if (o.rate && typeof o.rate === "object") for (const [k, v] of Object.entries(o.rate).slice(0, 500)) if (/^[a-z0-9_-]{1,64}$/i.test(k) && Number.isFinite(+v)) DB.rate[k] = clamp(Math.floor(+v), 1, 5);
+    save(); toast("Profile restored"); renderMeChip(); location.hash = "#me";
   } catch { toast("That backup link is broken."); location.hash = "#portal"; }
 }
-const confirm2 = () => true;
 
 /* First visit: a short welcome that sets up a name, recommends a runtime and points at a first game. */
 function recommendRuntime(){ const mem = navigator.deviceMemory || 4, mobile = /Android|iPhone|iPad/i.test(navigator.userAgent); return mobile || mem < 8 ? "pocket" : "desk"; }
@@ -123,7 +179,7 @@ function showOnboarding(step = 1){
   const p = PR(), k = recommendRuntime(); const o = $("#onb"); o.hidden = false;
   const steps = {
     1:`<div class="kick">Welcome to Cartridge Zone</div><h2>Games that think, on your own GPU</h2><p class="lede">Every game here is played by a small AI model running in your browser. Nothing you type leaves this computer, and nobody pays a server bill.</p><div class="mehero">${avatarSVG(p.avatar, 72)}<div style="flex:1"><label for="onbName">What should we call you?</label><input id="onbName" maxlength="24" value="${esc(p.name)}" placeholder="Player name"><button type="button" class="ghost sm" id="onbRand" style="margin-top:8px">Shuffle avatar</button></div></div><div class="row"><button type="button" class="go" data-step="2">Next</button><button type="button" class="ghost" data-skip>Skip</button></div>`,
-    2:`<div class="kick">Step 2 of 3</div><h2>Install the console once</h2><p class="lede">${S.gpu ? `Your browser can run the models. We recommend <b>${RT[k].name}</b> (${RT[k].model}, ${gbOf(k)} GB) for this device. It downloads once and stays cached; you can browse while it installs.` : S.checked ? "This browser can't run the models (no WebGPU). Use Chrome or Edge, Safari 26+, or Firefox 141+ on Windows. You can still browse, make carts and try the scripted demo." : "Checking what your device can run…"}</p><div class="row">${S.gpu ? `<button type="button" class="go" data-install="${k}">Install ${RT[k].name} in the background</button>` : `<a href="?mock#portal"><button type="button" class="ghost" tabindex="-1">Try the scripted demo</button></a>`}<button type="button" class="ghost" data-step="3">${S.gpu ? "Later" : "Next"}</button></div>`,
+    2:`<div class="kick">Step 2 of 3</div><h2>Install the console once</h2><p class="lede">${S.gpu ? `Your browser can run the models. We recommend <b>${RT[k].name}</b> (${RT[k].model}, ${gbOf(k)} GB) for this device. It downloads once and stays cached; you can browse while it installs.` : S.checked ? "This browser doesn't have WebGPU. You can connect a local Ollama / LM Studio server, use Chrome/Edge/Safari 26+, or try the scripted demo." : "Checking what your device can run…"}</p><div class="row">${S.gpu ? `<button type="button" class="go" data-install="${k}">Install ${RT[k].name} in the background</button>` : `<button type="button" class="go" data-localcfg>Connect local server</button><a href="?mock#portal"><button type="button" class="ghost" tabindex="-1">Try the scripted demo</button></a>`}<button type="button" class="ghost" data-step="3">${S.gpu ? "Later" : "Next"}</button></div>`,
     3:`<div class="kick">Step 3 of 3</div><h2>Pick your first game</h2><p class="lede">Each game has medals to find and a score to beat. Stuck? Every game gives you two hints.</p><div class="onbpicks">${BUILTIN.slice(0, 3).map(c => `<a class="nextc" href="#info-${esc(c.id)}" data-done><span class="nart">${art(c)}</span><span><b>${esc(c.title)}</b><span class="small">${esc(genreName(c.genre))}</span></span></a>`).join("")}</div><div class="row"><button type="button" class="ghost" data-done>Just let me browse</button></div>`
   };
   $("#onbBody").innerHTML = steps[step];
@@ -131,8 +187,9 @@ function showOnboarding(step = 1){
   $("#onbRand")?.addEventListener("click", () => { const a = p.avatar; for (const k2 of ["bg", "skin", "shape", "eyes", "mouth"]) a[k2] = Math.floor(Math.random() * AV[k2].length); while (!unlockedReq(AV.eyes[a.eyes][2])) a.eyes = 0; while (!unlockedReq(AV.mouth[a.mouth][2])) a.mouth = 0; save(); renderMeChip(); showOnboarding(1); });
 }
 $("#onb").addEventListener("click", e => {
-  const t = e.target.closest("[data-step],[data-skip],[data-done],[data-install]"); if (!t) return;
+  const t = e.target.closest("[data-step],[data-skip],[data-done],[data-install],[data-localcfg]"); if (!t) return;
   if (t.dataset.step) return showOnboarding(+t.dataset.step);
+  if (t.dataset.localcfg){ PR().onboarded = true; save(); $("#onb").hidden = true; return openLocalDlg(); }
   if (t.dataset.install){ DB.rt = t.dataset.install; save(); renderRt(); loadRuntime(t.dataset.install); return showOnboarding(3); }
   PR().onboarded = true; save(); $("#onb").hidden = true;
 });

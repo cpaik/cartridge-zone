@@ -36,7 +36,7 @@ function sanitizeV3(o){
     character:s(o.character || "Stranger", 40), blurb:s(o.blurb, 160), persona:s(o.persona, 1500), voice:strs(o.voice, 6, 200), scene:s(o.scene, 400), opening:s(o.opening, 400),
     turns:num(o.turns, 3, 30, 10), style:{length:o.style?.length === "medium" ? "medium" : "short", creativity:num(o.style?.creativity, 0.3, 1.2, 0.8)},
     sugg:strs(o.sugg, 16, 160)};
-  const MT = ["finish","win","lose","ending","fast","rule","meter","nat20","price","trade","story","nohints"], seen = new Set();
+  const MT = ["finish","win","lose","ending","fast","rule","flag","meter","nat20","price","trade","story","nohints"], seen = new Set();
   out.medals = arr(o.medals, 12).map((m, i) => { let id = /^[a-z0-9-]{1,24}$/.test(m?.id || "") ? m.id : "m" + (i + 1); while (seen.has(id)) id += "x"; seen.add(id); const w = m?.when || {};
     return {id, name:s(m?.name || "Medal", 40), desc:s(m?.desc, 120), points:[5, 10, 25, 50, 100].includes(+m?.points) ? +m.points : 10, secret:!!m?.secret,
       when:{type:MT.includes(w.type) ? w.type : "finish", value:typeof w.value === "number" ? w.value : s(w.value, 60), meter:s(w.meter, 16), op:w.op === "<=" ? "<=" : ">="}}; });
@@ -48,8 +48,19 @@ function sanitizeV3(o){
       start:num(m?.start, 0, 100, 30), win:num(m?.win, 0, 100, ""), lose:num(m?.lose, 0, 100, ""), drift:num(m?.drift, -10, 10, 0), step:num(m?.step, 4, 40, 16), color:okHex(m?.color) || "#ff4f9a"}));
     if (!out.meters.length) out.meters = [newMeter(0)];
     const ids = new Set(out.meters.map(m => m.id));
-    out.rules = arr(o.rules, 40).map(r => ({name:s(r?.name, 60), phrases:strs(r?.phrases, 80, 60), unless:strs(r?.unless, 40, 60),
-      effects:Object.fromEntries(Object.entries(r?.effects || {}).filter(([k, v]) => ids.has(k) && Number.isFinite(+v) && +v).map(([k, v]) => [k, clampF(Math.round(+v), -40, 40)])), react:s(r?.react, 240)}));
+    out.rules = arr(o.rules, 40).map(r => {
+      const rule = {name:s(r?.name, 60), phrases:strs(r?.phrases, 80, 60), unless:strs(r?.unless, 40, 60),
+        effects:Object.fromEntries(Object.entries(r?.effects || {}).filter(([k, v]) => ids.has(k) && Number.isFinite(+v) && +v).map(([k, v]) => [k, clampF(Math.round(+v), -40, 40)])), react:s(r?.react, 240)};
+      const req = s(r?.requires, 32).trim().toLowerCase().replace(/[^a-z0-9_-]/g, "");
+      const sets = s(r?.sets, 32).trim().toLowerCase().replace(/[^a-z0-9_-]/g, "");
+      const beat = s(r?.beat, 240).trim();
+      const note = s(r?.note, 200).trim();
+      if (req) rule.requires = req;
+      if (sets) rule.sets = sets;
+      if (beat) rule.beat = beat;
+      if (note) rule.note = note;
+      return rule;
+    });
     out.reactions = {}; for (const [b] of BANDS) out.reactions[b] = strs(o.reactions?.[b], 4, 200);
     out.moods = strs(o.moods, 5, 20); if (out.moods.length !== 5) delete out.moods;
     out.generic = {}; for (const k of [...GENERIC.filter(g => !g.locked).map(g => g.id), ...Object.keys(EXTRA_GENERIC)]) out.generic[k] = o.generic?.[k] !== false;
@@ -62,7 +73,19 @@ function sanitizeV3(o){
       foeDamage:[4, 6, 8, 10, 12].includes(+d.foeDamage) ? +d.foeDamage : 6, foeAttack:num(d.foeAttack, -2, 10, 3), ac:num(d.ac, 5, 25, 12),
       dc:{attack:num(d.dc?.attack, 2, 30, 12), persuade:num(d.dc?.persuade, 2, 30, 12), sneak:num(d.dc?.sneak, 2, 30, 15), search:num(d.dc?.search, 2, 30, 10)},
       sheet:{STR:num(d.sheet?.STR, -3, 8, 2), DEX:num(d.sheet?.DEX, -3, 8, 1), CHA:num(d.sheet?.CHA, -3, 8, 1), WIS:num(d.sheet?.WIS, -3, 8, 0)},
-      endTexts:Object.fromEntries(["victory","paid","bribed","sneaked","talked","defeated"].map(k => [k, s(d.endTexts?.[k], 300)]).filter(([, v]) => v))};
+      endTexts:Object.fromEntries(["victory","paid","bribed","sneaked","talked","defeated","custom"].map(k => [k, s(d.endTexts?.[k], 300)]).filter(([, v]) => v))};
+    if (Array.isArray(d.customActions) && d.customActions.length){
+      out.dice.customActions = arr(d.customActions, 4).map((a, i) => ({
+        id:/^[a-z0-9-]{1,20}$/.test(a?.id || "") ? a.id : "ca" + (i + 1),
+        name:s(a?.name || "Custom move", 30), phrases:strs(a?.phrases, 24, 40),
+        stat:["STR","DEX","CHA","WIS"].includes(a?.stat) ? a.stat : "CHA",
+        dc:num(a?.dc, 2, 30, 12),
+        effect:["damageFoe","lowerToll","heal","gainGold","win"].includes(a?.effect) ? a.effect : "lowerToll",
+        amount:num(a?.amount, 1, 20, 4), retaliates:!!a?.retaliates,
+        successText:s(a?.successText, 200), failText:s(a?.failText, 200),
+        reactOk:s(a?.reactOk, 200), reactFail:s(a?.reactFail, 200)
+      }));
+    }
   }
   if (engine === "barter"){
     const b = o.barter || {};

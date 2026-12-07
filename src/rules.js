@@ -36,20 +36,19 @@ const QUESTION = /(\?\s*$)|^((so|and|but|hey|ok|okay|well|wait|um|oh|hmm|lol)[,!
 const ABOUT_THEM = /\b(you|your|yourself)\b/i;
 function jaccard(a, b){ const A = new Set(words(a)), B = new Set(words(b)); if (!A.size || !B.size) return 0; let i = 0; for (const x of A) if (B.has(x)) i++; return i / (A.size + B.size - i); }
 
-/* Returns {deltas:{KEY:n}, hits:[...], dirs:[...], meta} for one player line. mem tracks topic reuse. */
+/* Returns {deltas:{KEY:n}, hits:[...], dirs:[...], meta, unlockedFlags:[...], beats:[...], matchedCustom} for one player line. mem tracks topic reuse and flags. */
 function scoreSocial(cart, text, mem, opts = {}){
-  const deltas = {}, hits = [], dirs = [];
+  const deltas = {}, hits = [], dirs = [], unlockedFlags = [], beats = [];
   const main = cart.stats[0].key, on = id => !cart.generic || cart.generic[id] !== false;
   const sens = cart.sens || {up:1, down:1};
   const add = (k, v) => { deltas[k] = (deltas[k] || 0) + v; };
   const statOf = k => cart.stats.find(x => x.key === k) || {};
+  const flags = mem._flags || (mem._flags = {});
   const t = " " + text.toLowerCase().replace(/[^a-z0-9'?!., -]/g, " ") + " ";
-  const rules = [...(cart.likes || []), ...(cart.dislikes || []), ...GENERIC.filter(g => g.locked || on(g.id))];
-  let meta = false, primaryHit = false, negHit = false, posHit = false;
-  for (const r of rules){
-    const re = r.re instanceof RegExp ? r.re : new RegExp(r.re, "i");
-    if (!re.test(t)) continue;
-    if (r.unless && (r.unless instanceof RegExp ? r.unless : new RegExp(r.unless, "i")).test(t)) continue;
+  const customRules = [...(cart.likes || []), ...(cart.dislikes || [])];
+  const rules = [...customRules, ...GENERIC.filter(g => g.locked || on(g.id))];
+  let meta = false, primaryHit = false, negHit = false, posHit = false, matchedCustom = false;
+  const applyRule = (r, viaSemantic) => {
     const used = mem[r.id] || 0; mem[r.id] = used + 1;
     const eff = r.d && typeof r.d === "object" ? r.d : {[main]: r.d || 0};
     const good = Object.entries(eff).reduce((a, [k, v]) => a + v * (statOf(k).bad ? -1 : 1), 0);
@@ -57,9 +56,27 @@ function scoreSocial(cart, text, mem, opts = {}){
     const f = positive ? [1, 0.5, 0.25, 0][Math.min(used, 3)] : 1;      // praise wears thin; insults don't
     for (const [k, v] of Object.entries(eff)) { const helps = v * (statOf(k).bad ? -1 : 1) > 0; add(k, Math.round(v * f * (helps ? sens.up : sens.down))); if (k === main) primaryHit = true; }
     if (positive) posHit = true; else if (good < 0) negHit = true;
-    hits.push((r.name || r.id) + (positive && used ? ` (x${used + 1})` : ""));
+    hits.push((r.name || r.id) + (positive && used ? ` (x${used + 1})` : "") + (viaSemantic ? " ~" : ""));
     if (r.dir && (!positive || f > 0)) dirs.push({dir:r.dir, w:Math.abs(Object.values(eff)[0] || 0) * f});
     if (r.meta) meta = true;
+    if (r.sets && !flags[r.sets]){
+      flags[r.sets] = true; unlockedFlags.push(r.sets);
+      if (r.beat || r.note) beats.push({flag:r.sets, name:r.name || r.sets, beat:r.beat || "", note:r.note || ""});
+    }
+  };
+  for (const r of rules){
+    if (r.requires && !flags[r.requires]) continue;
+    const re = r.re instanceof RegExp ? r.re : new RegExp(r.re, "i");
+    if (!re.test(t)) continue;
+    if (r.unless && (r.unless instanceof RegExp ? r.unless : new RegExp(r.unless, "i")).test(t)) continue;
+    if (opts.negatedRules && opts.negatedRules.includes(r.id)) continue;
+    if (customRules.includes(r)) matchedCustom = true;
+    applyRule(r, false);
+  }
+  // Desk/Tower semantic fallback: if no custom phrase rule fired, allow a model-matched unlocked rule
+  if (!matchedCustom && !meta && opts.semanticRule){
+    const sr = customRules.find(r => (r.id === opts.semanticRule || r.name === opts.semanticRule) && (!r.requires || flags[r.requires]));
+    if (sr){ matchedCustom = true; applyRule(sr, true); }
   }
   const n = words(text).length;
   if (on("questions") && !meta && !negHit && QUESTION.test(text.trim()) && ABOUT_THEM.test(text)){
@@ -75,7 +92,7 @@ function scoreSocial(cart, text, mem, opts = {}){
   for (const s of cart.stats) if (s.drift) add(s.key, s.drift);
   for (const s of cart.stats) if (deltas[s.key] != null) deltas[s.key] = clampN(deltas[s.key], -(s.step || 16), s.step || 16);
   dirs.sort((a, b) => b.w - a.w);
-  return {deltas, hits, dirs:dirs.map(d => d.dir), meta};
+  return {deltas, hits, dirs:dirs.map(d => d.dir), meta, unlockedFlags, beats, matchedCustom};
 }
 function band(d){ return d >= 9 ? "delighted" : d >= 3 ? "pleased" : d > -3 ? "neutral" : d > -9 ? "annoyed" : "offended"; }
 const DEFAULT_MOODS = [[0, "cold"], [25, "guarded"], [45, "curious"], [65, "warm"], [80, "smitten"]];
@@ -103,10 +120,29 @@ const ACTIONS = [
   ["search", /\b(look around|look under|search|examine|inspect|check (the|under|around|for)|investigate|look for|pick up|rummage|anything useful|loose coins)/i],
   ["persuade", /\b(talk|persuade|convince|lie|charm|joke|flatter|negotiate|bargain|haggle|threaten|intimidate|compliment|ask|tell|reason|plead|beg|story|sing|riddle|hat|discount|lower|cheaper|deal|friend|insult|explain|say)/i]
 ];
-const DICE_DEFAULTS = {foe:"the guard", place:"gate", cur:"gold", hp:12, foeHP:14, gold:6, toll:10, foeDamage:6, foeAttack:3, ac:12, dc:{attack:12, persuade:12, sneak:15, search:10}, sheet:{STR:2, DEX:1, CHA:1, WIS:0}};
-function diceCfg(c){ const x = {...DICE_DEFAULTS, ...(c || {})}; x.dc = {...DICE_DEFAULTS.dc, ...(c?.dc || {})}; x.sheet = {...DICE_DEFAULTS.sheet, ...(c?.sheet || {})}; return x; }
+const DICE_DEFAULTS = {foe:"the guard", place:"gate", cur:"gold", hp:12, foeHP:14, gold:6, toll:10, foeDamage:6, foeAttack:3, ac:12, dc:{attack:12, persuade:12, sneak:15, search:10}, sheet:{STR:2, DEX:1, CHA:1, WIS:0}, customActions:[]};
+function diceCfg(c){
+  const x = {...DICE_DEFAULTS, ...(c || {})};
+  x.dc = {...DICE_DEFAULTS.dc, ...(c?.dc || {})};
+  x.sheet = {...DICE_DEFAULTS.sheet, ...(c?.sheet || {})};
+  x.customActions = (Array.isArray(c?.customActions) ? c.customActions : []).slice(0, 4).map((a, i) => ({
+    id:a.id || "ca" + i, name:String(a.name || "Custom action").slice(0, 30),
+    phrases:Array.isArray(a.phrases) ? a.phrases : [],
+    re:a.re instanceof RegExp ? a.re : phrasesRe(a.phrases || []),
+    stat:["STR","DEX","CHA","WIS"].includes(a.stat) ? a.stat : "CHA",
+    dc:clampN(+a.dc || 12, 2, 30),
+    effect:["damageFoe","lowerToll","heal","gainGold","win"].includes(a.effect) ? a.effect : "lowerToll",
+    amount:clampN(+a.amount || 4, 1, 20),
+    retaliates:!!a.retaliates,
+    successText:String(a.successText || ""), failText:String(a.failText || ""),
+    reactOk:String(a.reactOk || ""), reactFail:String(a.reactFail || "")
+  })).filter(a => a.re);
+  return x;
+}
 function classifyAction(text, st, cfg = DICE_DEFAULTS){
   const t = text.toLowerCase();
+  const padded = " " + t.replace(/[^a-z0-9'?!., -]/g, " ") + " ";
+  for (const ca of (cfg.customActions || [])) if (ca.re && ca.re.test(padded)) return {kind:"custom", action:ca};
   const nums = numbersIn(t).filter(n => n > 0 && n < 1000);
   const money = new RegExp("\\b(gold|coins?|money|toll|payment|pay|" + escRe(String(cfg.cur || "gold").toLowerCase()) + ")\\b").test(t);
   const bribeDefault = Math.min(st.GOLD, Math.max(1, st.TOLL - 3));
@@ -138,6 +174,24 @@ function resolveDice(st, text, rng = Math.random, cfgIn){
     if (hit){ const dmg = d(cfg.foeDamage); bump("HP", -dmg); ev.push(pickR(rng, [`${F} hits back for ${dmg} damage.`, `${F} catches you off guard: ${dmg} damage.`, `${F} lands a nasty blow for ${dmg}.`])); }
     else ev.push(pickR(rng, [`${F} strikes back and misses.`, `${F} lunges, but you sidestep.`, `${F} fumbles the counterattack.`]));
   };
+  if (a.kind === "custom" && a.action){
+    const ca = a.action, mod = sh[ca.stat] || 0;
+    const c = check(`${ca.name} (${ca.stat} ${sign(mod)})`, mod, ca.dc);
+    if (c.ok){
+      const amt = ca.amount + (c.crit ? Math.ceil(ca.amount / 2) : 0);
+      if (ca.effect === "damageFoe"){ bump("FOE", -amt); ev.push(ca.successText || `${ca.name} lands for ${amt} damage.`); if (st.FOE <= 0) out.end = endOf("victory", true, "Victory", `${F} is beaten and flees. The ${P} is yours.`); }
+      else if (ca.effect === "lowerToll"){ const cut = Math.min(st.TOLL, amt); bump("TOLL", -cut); ev.push(ca.successText || `${ca.name} works! Price drops by ${cut} (now ${st.TOLL}).`); if (st.TOLL <= 0) out.end = endOf("talked", true, "Outsmarted", `${F} lets you past the ${P} for free.`); }
+      else if (ca.effect === "heal"){ bump("HP", Math.min(cfg.hp - st.HP, amt)); ev.push(ca.successText || `${ca.name} restores ${amt} HP.`); }
+      else if (ca.effect === "gainGold"){ bump("GOLD", amt); ev.push(ca.successText || `${ca.name} nets you ${amt} ${C}.`); }
+      else if (ca.effect === "win"){ ev.push(ca.successText || `${ca.name} succeeds completely!`); out.end = endOf("custom", true, ca.name, ca.successText || `You get past the ${P} with a clever move.`); }
+      out.dir = ca.reactOk || `Their ${ca.name} worked on you. React in character.`;
+    } else {
+      ev.push(ca.failText || `${ca.name} fails.`);
+      out.dir = ca.reactFail || `Their ${ca.name} failed. Mock them in character.`;
+      if (ca.retaliates){ retaliate(); if (st.HP <= 0) out.end = defeated(); }
+    }
+    return out;
+  }
   if (a.kind === "pay"){
     if (st.GOLD >= st.TOLL){ const paid = st.TOLL; bump("GOLD", -paid); ev.push(`You count out ${paid} ${C}. ${F} checks every coin and steps aside.`); out.end = endOf("paid", true, "Paid your way", `You got past the ${P} for ${paid} ${C}, like a civilised adventurer.`); out.dir = `They just paid you ${paid} ${C} and you're letting them through. Gloat and wave them on.`; }
     else { ev.push(`You only have ${st.GOLD} ${C}. The price is ${st.TOLL}.`); out.dir = `They tried to pay but only have ${st.GOLD} ${C} and the price is ${st.TOLL}. Mock them for being broke.`; }
@@ -210,7 +264,12 @@ function resolveBarter(st, text, cfgIn){
   let offer = nums.length ? nums[nums.length - 1] : null;
   if (/\bhalf\b/.test(t) && offer == null) offer = Math.round(ask / 2);
   const tm = cfg.trades ? t.match(BARTER.trade) : null; let tradeVal = 0, item = null;
-  if (tm && (offer != null || /\b(trade|swap|throw in|plus|and)\b/.test(t))){ item = tm[3]; if (!st._trades.includes(item)){ st._trades.push(item); tradeVal = Math.round(cfg.price / 12 / 5) * 5 || 5; } }
+  if (tm && (offer != null || /\b(trade|swap|throw in|plus|and)\b/.test(t))){
+    item = tm[3];
+    if (!Array.isArray(st._trades)) st._trades = [];
+    if (!st._trades.includes(item)) st._trades.push(item);
+    tradeVal = Math.round(cfg.price / 12 / 5) * 5 || 5;
+  }
   const charm = BARTER.charm.test(t), rude = BARTER.rude.test(t), threat = BARTER.threat.test(t);
   out.tone = threat ? "threat" : rude ? "rude" : charm ? "charming" : "neutral";
   bump("PATIENCE", -4);
@@ -264,8 +323,9 @@ function compileCart(o){
     c.meterIds = idToKey;
     c.likes = (o.rules || []).map((r, i) => {
       const d = {}; for (const [id, v] of Object.entries(r.effects || {})) if (idToKey[id] && +v) d[idToKey[id]] = clampN(+v, -40, 40);
-      return {id:"r" + i, name:r.name || "rule " + (i + 1), re:phrasesRe(r.phrases), unless:(r.unless || []).length ? phrasesRe(r.unless) : null, d, dir:r.react || ""};
-    }).filter(r => r.re && Object.keys(r.d).length);
+      return {id:"r" + i, name:r.name || "rule " + (i + 1), re:phrasesRe(r.phrases), unless:(r.unless || []).length ? phrasesRe(r.unless) : null, d, dir:r.react || "",
+        requires:r.requires ? String(r.requires).trim() : "", sets:r.sets ? String(r.sets).trim() : "", beat:r.beat ? String(r.beat).trim() : "", note:r.note ? String(r.note).trim() : ""};
+    }).filter(r => r.re && (Object.keys(r.d).length || r.sets));
     c.dislikes = [];
     c.reactions = {}; for (const b of Object.keys(DEFAULT_REACTIONS)) { const v = (o.reactions || {})[b]; c.reactions[b] = (Array.isArray(v) ? v : String(v || "").split("|")).map(x => x.trim()).filter(Boolean); if (!c.reactions[b].length) c.reactions[b] = DEFAULT_REACTIONS[b]; }
     c.moods = (o.moods && o.moods.length === 5) ? DEFAULT_MOODS.map(([at], i) => [at, String(o.moods[i] || DEFAULT_MOODS[i][1])]) : DEFAULT_MOODS;

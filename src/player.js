@@ -44,6 +44,7 @@ function addXP(n){
   renderMeChip(); return after > before ? after : 0;
 }
 function popMedal(m){
+  if (typeof SFX !== "undefined") SFX.play("medal");
   const el = document.createElement("div"); el.className = "mtoast" + (m.level ? " lv" : "");
   el.innerHTML = `${medalIcon(m.points, !!m.level)}<div><small>${m.level ? "Level up" : "Medal unlocked"}</small><b>${esc(m.name)}</b><span>${esc(m.desc || "")}${m.points ? ` · +${m.points}` : ""}</span></div>`;
   $("#mtoasts").append(el); setTimeout(() => el.classList.add("on"), 20); setTimeout(() => { el.classList.remove("on"); setTimeout(() => el.remove(), 400); }, 4200);
@@ -67,7 +68,8 @@ function checkMedals(c, ev){
   for (const m of medalsOf(c)){
     const w = m.when || {}; let ok = false;
     if (ev.type === "turn"){
-      if (w.type === "rule") ok = (ev.hits || []).some(h => h.replace(/ \(x\d+\)$/, "").toLowerCase() === String(w.value).toLowerCase());
+      if (w.type === "rule") ok = (ev.hits || []).some(h => h.replace(/ \(x\d+\)$/, "").replace(/ ~$/, "").toLowerCase() === String(w.value).toLowerCase());
+      if (w.type === "flag") ok = (ev.flags || []).includes(String(w.value || "").toLowerCase()) || !!G?.mem?._flags?.[w.value];
       if (w.type === "nat20") ok = (ev.rolls || []).some(r => r.crit && !r.foe);
       if (w.type === "trade") ok = !!ev.trade;
       if (w.type === "story") ok = !!ev.story;
@@ -80,6 +82,7 @@ function checkMedals(c, ev){
       if (w.type === "fast") ok = e.won && G.turn <= +w.value;
       if (w.type === "nohints") ok = e.won && !G.hints;
       if (w.type === "price") ok = e.won && e.price != null && e.price <= +w.value;
+      if (w.type === "flag") ok = !!G?.mem?._flags?.[w.value];
       if (w.type === "meter"){ const v = G.stats[meterKeyFor(c, w.meter)]; ok = v != null && (w.op === "<=" ? v <= +w.value : v >= +w.value); }
     }
     if (ok) award(c.id, m);
@@ -95,10 +98,10 @@ function scoreOf(c, e){
 }
 function recordScore(id, s){ const p = PR(), prev = p.best[id]; const isBest = prev == null || s > prev; if (isBest) p.best[id] = s; save(); return {best:Math.max(s, prev ?? s), prev, isBest:isBest && prev != null, first:prev == null}; }
 
-/* Autosave: an unfinished game can be continued later. */
+/* Autosave: structured turn log so saves stay tiny, safe and resilient to UI updates. */
 function saveGame(){
   if (!G || G.over || !G.turn || G.cart.shared) return;
-  DB.saves[G.cart.id] = {at:Date.now(), turn:G.turn, stats:G.stats, history:G.history.slice(-12), mem:G.mem, used:[...G.used], hints:G.hints || 0, log:$("#log").innerHTML.slice(0, 120000)};
+  DB.saves[G.cart.id] = {v:2, at:Date.now(), turn:G.turn, stats:G.stats, history:G.history.slice(-12), mem:G.mem, used:[...G.used], hints:G.hints || 0, mood:G.mood || "neutral", notes:(G.notes || []).slice(-12), entries:(G.log || []).slice(-80)};
   const keys = Object.keys(DB.saves).sort((a, b) => DB.saves[b].at - DB.saves[a].at); for (const k of keys.slice(12)) delete DB.saves[k];
   save();
 }
@@ -106,9 +109,19 @@ function dropSave(id){ if (DB.saves[id]){ delete DB.saves[id]; save(); } }
 function resumeGame(c){
   const sv = DB.saves[c.id]; if (!sv) return newGame(c);
   newGame(c, true);
-  Object.assign(G, {turn:sv.turn, stats:sv.stats, history:sv.history || [], mem:sv.mem || {}, used:new Set(sv.used || []), hints:sv.hints || 0});
-  $("#log").innerHTML = sv.log || ""; addMsg("sys", "Game resumed where you left off.");
-  renderMeters(); renderSugg(); renderHelp(); scroll();
+  Object.assign(G, {turn:sv.turn, stats:sv.stats, history:sv.history || [], mem:sv.mem || {}, used:new Set(sv.used || []), hints:sv.hints || 0, mood:sv.mood || "neutral", notes:sv.notes || [], log:[]});
+  if (Array.isArray(sv.entries)){
+    for (const e of sv.entries){
+      if (e.roll) rollEl(e.roll, true);
+      else { const el = addMsg(e.kind || "sys", e.text || "", e.who, true); if (e.fx || e.extra) addFx(el, e.fx, e.extra); }
+    }
+  } else if (typeof sv.log === "string" && sv.log){
+    // legacy v1 HTML save fallback: replay from history as plain text so no untrusted HTML is ever injected
+    if (c.scene) addMsg("ev", c.scene);
+    for (const m of (sv.history || [])) addMsg(m.role === "user" ? "you" : "npc", m.content);
+  }
+  addMsg("sys", "Game resumed where you left off.", null, false);
+  setPortrait(G.mood); renderMeters(); renderSugg(); renderHelp(); renderNotes(); scroll();
 }
 
 /* Hints: a nudge when stuck. Two per game. */
@@ -116,7 +129,8 @@ function hint(){
   const c = G.cart; if (G.over || (G.hints || 0) >= 2) return;
   let t = "";
   if (c.engine === "social"){
-    const helps = c.likes.filter(r => !G.mem[r.id] && Object.entries(r.d).some(([k, v]) => v * (c.stats.find(s => s.key === k)?.bad ? -1 : 1) > 0));
+    const flags = G.mem?._flags || {};
+    const helps = c.likes.filter(r => !G.mem[r.id] && (!r.requires || flags[r.requires]) && Object.entries(r.d).some(([k, v]) => v * (c.stats.find(s => s.key === k)?.bad ? -1 : 1) > 0));
     const r = helps[Math.floor(Math.random() * helps.length)];
     t = r ? `Hint: ${c.character} might warm to talk about ${r.name.replace(/^clue:\s*/i, "")}.` : `Hint: you've found everything ${c.character} likes. Kindness and questions still help.`;
   } else if (c.engine === "dice"){
