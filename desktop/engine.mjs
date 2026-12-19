@@ -57,8 +57,8 @@ export async function unzip(file, dest){
     await fsp.writeFile(out, method === 8 ? zlib.inflateRawSync(raw) : raw, {mode: (mode & 0o777) || 0o644});
   }
 }
-const run = (cmd, args) => new Promise((res, rej) => {
-  const c = spawn(cmd, args, {stdio: ["ignore", "ignore", "pipe"]}); let err = "";
+const run = (cmd, args, cwd) => new Promise((res, rej) => {
+  const c = spawn(cmd, args, {cwd, stdio: ["ignore", "ignore", "pipe"]}); let err = "";
   c.stderr.on("data", d => { err = (err + d).slice(-500); });
   c.once("error", rej); c.once("exit", code => code ? rej(new Error(`${cmd} failed: ${err.trim()}`)) : res());
 });
@@ -81,7 +81,8 @@ export async function fetchRelease(dest, {url, file, sha256, keep: wanted, must,
     finally { await new Promise(res => out.end(res)); }
     if (hash.digest("hex") !== sha256) throw new Error(`The download of ${what} didn't match its checksum, so it was thrown away. Try again.`);
     await fsp.rm(tmp, {recursive: true, force: true}); await fsp.mkdir(tmp, {recursive: true});
-    if (file.endsWith(".zip")) await unzip(archive, tmp); else await run("tar", ["-xzf", archive, "-C", tmp]);
+    // tar gets names relative to the folder: some tars on Windows read "D:\..." as a remote host
+    if (file.endsWith(".zip")) await unzip(archive, tmp); else await run("tar", ["-xzf", path.basename(archive), "-C", path.basename(tmp)], path.dirname(dest));
     // some releases wrap everything in one folder, some don't
     let src = tmp; const top = await fsp.readdir(tmp);
     if (top.length === 1 && (await fsp.stat(path.join(tmp, top[0]))).isDirectory()) src = path.join(tmp, top[0]);
