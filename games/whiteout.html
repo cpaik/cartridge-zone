@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Whiteout</title>
+<style>
+  /* Whiteout: a new fair-play mystery every time. Code builds the puzzle (who was where, who is lying, which clue proves what)
+     and keeps the notebook honest. The model invents the place and the people, plays all five suspects, and reads their answers. */
+  :root{--bg:#0b1016;--panel:#121a23;--line:#233040;--ink:#e6eef5;--dim:#8ea0b2;--ice:#7fd4ff;--warn:#ffb454;--bad:#ff6b6b;--ok:#7ee0a1}
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{margin:0;background:radial-gradient(ellipse at 50% -20%,#1b2a3a,var(--bg) 60%);color:var(--ink);font:15px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
+  button{font:inherit;color:inherit;background:#1a2532;border:1px solid var(--line);border-radius:8px;padding:7px 11px;cursor:pointer}
+  button:hover:not(:disabled){border-color:var(--ice)}
+  button:disabled{opacity:.45;cursor:default}
+  button.pri{background:var(--ice);color:#06202e;border-color:var(--ice);font-weight:650}
+  button.sel{border-color:var(--ice);box-shadow:0 0 0 1px var(--ice) inset}
+  header{display:flex;gap:12px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+  header h1{font:700 17px/1 Georgia,serif;letter-spacing:.14em;margin:0;text-transform:uppercase}
+  header .sp{flex:1}
+  .clock{font-variant-numeric:tabular-nums;padding:4px 10px;border-radius:99px;border:1px solid var(--line);color:var(--ice)}
+  .clock.low{color:var(--warn);border-color:var(--warn)}
+  main{display:grid;grid-template-columns:230px minmax(0,1fr) 340px;gap:12px;padding:12px;height:calc(100% - 52px);min-height:520px}
+  @media (max-width:980px){main{grid-template-columns:1fr;height:auto}}
+  .col{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px;overflow:auto;min-height:0}
+  h2{font:600 12px/1 system-ui;letter-spacing:.12em;text-transform:uppercase;color:var(--dim);margin:0 0 8px}
+  .who,.place{display:block;width:100%;text-align:left;margin-bottom:6px}
+  .who b,.place b{display:block}
+  .who span,.place span{font-size:12.5px;color:var(--dim)}
+  .tagx{display:inline-block;font-size:11px;padding:1px 6px;border-radius:99px;border:1px solid var(--line);margin-left:6px;color:var(--warn)}
+  #mid{display:flex;flex-direction:column;padding:0}
+  #log{flex:1;overflow:auto;padding:14px;min-height:260px}
+  .msg{margin:0 0 12px;max-width:62ch;white-space:pre-wrap}
+  .msg.you{color:var(--ice)}
+  .msg.you::before{content:"You: ";color:var(--dim)}
+  .msg.them b{color:#fff}
+  .msg.note{color:var(--dim);font-style:italic}
+  .msg.find{border-left:3px solid var(--warn);padding-left:10px}
+  .msg.big{font:17px/1.55 Georgia,serif;max-width:60ch}
+  #bar{border-top:1px solid var(--line);padding:10px 12px;display:grid;gap:8px}
+  #chips{display:flex;gap:6px;flex-wrap:wrap}
+  #chips button{font-size:12.5px;padding:4px 9px;border-radius:99px}
+  #ask{display:flex;gap:8px}
+  #q{flex:1;min-width:0;font:inherit;color:inherit;background:#0c131b;border:1px solid var(--line);border-radius:8px;padding:9px 11px}
+  #confront{display:none;align-items:center;gap:8px;font-size:13px;color:var(--warn);flex-wrap:wrap}
+  #confront.on{display:flex}
+  table{border-collapse:collapse;width:100%;font-size:12px;table-layout:fixed}
+  th,td{border:1px solid var(--line);padding:4px 5px;vertical-align:top;text-align:left;overflow-wrap:anywhere}
+  th{color:var(--dim);font-weight:600}
+  td.c{cursor:pointer}
+  td.c:hover{background:#1a2532}
+  td.sel,.clue.sel{outline:2px solid var(--ice);outline-offset:-2px}
+  td .old{text-decoration:line-through;color:var(--dim);display:block}
+  td .w{color:var(--dim);display:block}
+  td.x{background:#3a1d22}
+  .clue{display:block;width:100%;text-align:left;margin:6px 0;font-size:13px}
+  .clue span{display:block;color:var(--dim);font-size:12px}
+  .conf{font-size:12.5px;color:var(--warn);margin:6px 0;padding-left:16px;position:relative}
+  .conf::before{content:"⚡";position:absolute;left:0}
+  .small{font-size:12.5px;color:var(--dim)}
+  #veil{position:fixed;inset:0;background:#070b10ee;display:grid;place-items:center;padding:20px;z-index:5}
+  #veil[hidden]{display:none}
+  .card{max-width:560px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:22px;display:grid;gap:12px}
+  .card h1{font:700 26px/1.1 Georgia,serif;letter-spacing:.1em;margin:0}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  .steps{font-size:13px;color:var(--dim);min-height:1.4em}
+</style>
+</head>
+<body>
+<header><h1>Whiteout</h1><span class="small" id="caseNo"></span><span class="sp"></span><span class="clock" id="clock"></span><button id="accuse" class="pri" disabled>Make an accusation</button><button id="newCase">New case</button></header>
+<main>
+  <section class="col" id="left"><h2>People</h2><div id="people"></div><h2 style="margin-top:14px">Places</h2><div id="places"></div></section>
+  <section class="col" id="mid"><div id="log" aria-live="polite"></div>
+    <div id="bar"><div id="confront"><span id="confrontTxt"></span><button id="doConfront" class="pri">Confront</button><button id="noConfront">Put it away</button></div>
+      <div id="chips"></div><form id="ask"><input id="q" maxlength="300" autocomplete="off" placeholder="Pick someone to question" aria-label="Your question"><button class="pri" id="send">Ask</button></form></div></section>
+  <section class="col" id="right"><h2>Notebook: who says they were where</h2><div id="grid"></div><div id="confs"></div><h2 style="margin-top:14px">Found</h2><div id="clues"><p class="small">Nothing yet. Search a place.</p></div>
+    <p class="small">Tap an entry, then confront someone with it. A lie only cracks when you hold something that contradicts what they told you.</p></section>
+</main>
+<div id="veil"><div class="card"><h1>WHITEOUT</h1><p>Somewhere cut off by weather, something terrible has happened in one room, in one hour. Five people were there. One did it, one is lying for a different reason, and you have until the weather lifts.</p>
+  <p class="small">Every case is new: the place, the people and what they hide are written on this computer by the model you are running, and they will not be seen again.</p>
+  <div class="steps" id="steps"></div><div class="row"><button class="pri" id="begin">Open a new case</button><button id="resume" hidden>Continue the last one</button></div></div></div>
+
+<script id="core">
+/* Everything that decides anything. No page, no model: this part runs in tests as plain JavaScript. */
+const Core = (() => {
+  const SLOTS = ["9 pm", "10 pm", "11 pm", "midnight"], TIME = 30;
+  const THEMES = ["a polar research station sealed in by a blizzard", "a night ferry stopped dead in fog", "a mountain observatory above the cloud line", "an opera house snowed in after the last performance", "a sleeper train halted by an avalanche", "a lighthouse in a three-day storm", "a desert dig camp during a sandstorm", "an undersea habitat on reserve power", "a monastery guesthouse after the pass has closed", "an old ski hotel in its final week of business"];
+  const rng = seed => { let a = seed >>> 0; return () => { a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; };
+  const txt = (v, n) => String(v ?? "").replace(/[<>]/g, "").replace(/\s+/g, " ").trim().slice(0, n);
+
+  /* The puzzle, as numbers. K did it. R is innocent but lies about the same hour. H left something at the scene earlier. */
+  function skeleton(seed){
+    const r = rng(seed), shuffle = a => { a = [...a]; for (let i = a.length - 1; i > 0; i--){ const j = Math.floor(r() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+    const [K, R, H, I2, I3] = shuffle([0, 1, 2, 3, 4]), [Lc, La, Lb, Ld, Le] = shuffle([0, 1, 2, 3, 4]);
+    const c = 1 + Math.floor(r() * 2), variant = r() < 0.5 ? "witness" : "sealed";
+    const pos = [0, 1, 2, 3, 4].map(() => SLOTS.map(() => 0));
+    for (let t = 0; t < SLOTS.length; t++){
+      if (t === c){ pos[K][t] = Lc; pos[H][t] = La; pos[I2][t] = La; pos[I3][t] = Ld; pos[R][t] = Lb; continue; }
+      // the other hours are ordinary: people drift between rooms in twos and threes, and everyone tells the truth about them
+      const rooms = shuffle([0, 1, 2, 3, 4]).slice(0, 2 + Math.floor(r() * 2));
+      for (let s = 0; s < 5; s++) pos[s][t] = rooms[Math.floor(r() * rooms.length)];
+      if (t === c - 1) pos[H][t] = Lc;                                  // why H's belongings are at the scene
+    }
+    const lies = variant === "witness" ? [Ld, Le] : [Le, Ld];           // K's first story, then the one K retreats to
+    return {seed, K, R, H, I2, I3, Lc, La, Lb, Ld, Le, c, variant, pos, lies, theme: THEMES[Math.floor(r() * THEMES.length)]};
+  }
+  const together = (sk, s, t) => [0, 1, 2, 3, 4].filter(o => o !== s && sk.pos[o][t] === sk.pos[s][t]);
+
+  /* Clues are logic first; the model only decides what each one looks like. */
+  function clueList(sk){
+    return [
+      {id: "trace3", at: sk.Ld, kind: "trace", who: sk.I3, slot: sk.c, loc: sk.Ld},
+      {id: "traceR", at: sk.Lb, kind: "trace", who: sk.R, slot: sk.c, loc: sk.Lb},
+      {id: "sealed", at: sk.Le, kind: "sealed", slot: sk.c, loc: sk.Le},
+      {id: "herring", at: sk.Lc, kind: "owner", who: sk.H},
+      {id: "link", at: sk.Lc, kind: "link", who: sk.K}
+    ];
+  }
+
+  /* A cast that always works, for when there is no model or its draft can't be used. */
+  function fallbackDress(sk){
+    const names = ["Ingrid Halvorsen", "Tomas Reyes", "Mei Okafor", "Dmitri Vance", "Priya Lindqvist"], roles = ["station chief", "mechanic", "doctor", "radio operator", "cook"];
+    const rooms = ["the Generator Room", "the Galley", "the Radio Shack", "the Infirmary", "the Cold Store"];
+    return {
+      title: "Station Nine", setting: "Station Nine, a research outpost that the blizzard cut off two days ago.",
+      crime: `Just after ${SLOTS[sk.c]}, someone forced the strongbox in ${rooms[sk.Lc]} and took the season's survey data.`,
+      opening: `The wind has not dropped since Tuesday. Five people are on this station, and one of them forced a lock in ${rooms[sk.Lc]} at about ${SLOTS[sk.c]} tonight. The relief plane lands when the weather lifts. After that, they scatter.`,
+      locs: rooms.map(n => ({name: n, look: "Cold, cramped, and recently used."})),
+      people: names.map((n, i) => ({name: n, role: roles[i], manner: ["clipped and formal", "easygoing, jokes when nervous", "precise, a little weary", "quiet, chooses words slowly", "warm, talks too much"][i],
+        motive: "The data would have changed what happens to them next season.", gossip: `${names[(i + 1) % 5].split(" ")[0]} has been on edge all week.`})),
+      secret: "sitting alone with a letter they did not want anyone to see them read", method: "a pry bar from the tool rack", why: "selling the data would have cleared a debt nobody here knew about",
+      sighting: `saw ${names[sk.K].split(" ")[0]} come out of ${rooms[sk.Lc]} in a hurry, just after ${SLOTS[sk.c]}`,
+      clues: {trace3: {name: "A signed log sheet", look: `An entry in ${names[sk.I3].split(" ")[0]}'s hand, timed at ${SLOTS[sk.c]}, from this room.`},
+        traceR: {name: "A cup, still faintly warm, and a folded letter", look: `${names[sk.R].split(" ")[0]}'s cup. The door log shows one entry here around ${SLOTS[sk.c]}.`},
+        sealed: {name: "The door seal", look: `The frost seal on this door was unbroken from before ${SLOTS[sk.c]} until you opened it. Nobody was in here.`},
+        herring: {name: "A glove", look: `${names[sk.H].split(" ")[0]}'s glove, on the floor by the strongbox.`},
+        link: {name: "Scratches on the lock", look: `Made by someone who knew this lock. It is the kind of thing a ${roles[sk.K]} would know.`}}
+    };
+  }
+  /* What we ask the model to invent, in two sittings. Shapes are enforced by the engine; meaning is checked below. */
+  const str = {type: "string"};
+  const SCHEMA_A = {type: "object", properties: {title: str, setting: str, crime: str,
+    locs: {type: "array", minItems: 5, maxItems: 5, items: {type: "object", properties: {name: str, look: str}, required: ["name", "look"]}},
+    people: {type: "array", minItems: 5, maxItems: 5, items: {type: "object", properties: {name: str, role: str, manner: str}, required: ["name", "role", "manner"]}}}, required: ["title", "setting", "crime", "locs", "people"]};
+  const clueShape = {type: "object", properties: {name: str, look: str}, required: ["name", "look"]};
+  const SCHEMA_B = {type: "object", properties: {opening: str, motives: {type: "array", minItems: 5, maxItems: 5, items: str}, gossip: {type: "array", minItems: 5, maxItems: 5, items: str}, secret: str, method: str, why: str, sighting: str,
+    clues: {type: "object", properties: {trace3: clueShape, traceR: clueShape, sealed: clueShape, herring: clueShape, link: clueShape}, required: ["trace3", "traceR", "sealed", "herring", "link"]}}, required: ["opening", "motives", "gossip", "secret", "method", "why", "sighting", "clues"]};
+  const SYS_WRITER = "You write the fiction for a fair-play detective game. The logic of the case is already fixed and will be given to you; never change it, only dress it. Plain, concrete prose. No real people. Answer with JSON only.";
+  function promptA(sk){
+    return `Setting: ${sk.theme}.
+Invent the place and five people stuck there tonight.
+- "title": the place's name, 2 to 4 words.
+- "setting": one sentence.
+- "locs": exactly 5 rooms or areas, each a short name starting with "the" and a one-sentence "look". Room number ${sk.Lc + 1} in your list is where the crime happens.
+- "crime": one sentence saying what was done in room ${sk.Lc + 1} at about ${SLOTS[sk.c]} tonight: a theft, a sabotage, or a killing of someone who is not one of the five. Do not say who did it.
+- "people": exactly 5 suspects, each with a full "name" (all different, varied origins), a "role" there, and a "manner" of speaking in a few words.`;
+  }
+  function promptB(sk, a){
+    const P = a.people.map((p, i) => `${i + 1}. ${p.name}, ${p.role}`).join("\n"), L = a.locs.map((l, i) => `${i + 1}. ${l.name}`).join("\n"), n = i => a.people[i].name, l = i => a.locs[i].name;
+    return `The place: ${a.setting}\nThe crime: ${a.crime}\nPeople:\n${P}\nRooms:\n${L}\n
+The fixed truth:
+- ${n(sk.K)} did it, alone, in ${l(sk.Lc)} at ${SLOTS[sk.c]}.
+- ${n(sk.R)} is innocent but was alone in ${l(sk.Lb)} at ${SLOTS[sk.c]} doing something private and embarrassing (not a crime), and afterwards saw ${n(sk.K)} leaving ${l(sk.Lc)}.
+- ${n(sk.H)} was in ${l(sk.Lc)} an hour earlier for an innocent reason and left something behind.
+- ${n(sk.I3)} was alone in ${l(sk.Ld)} at ${SLOTS[sk.c]}. ${l(sk.Le)} was empty and shut all that hour.
+Write:
+- "opening": 3 sentences that set the scene for the detective, naming the crime, the room and the hour. Do not hint at who did it.
+- "motives": 5 strings in the order of the people list. A believable reason each one might have done it. All five must sound equally plausible.
+- "gossip": 5 strings in the same order. Something each person would say about the NEXT person in the list (the fifth talks about the first). One sentence, in their own voice.
+- "secret": what ${n(sk.R)} was really doing in ${l(sk.Lb)}, as a phrase that completes "I was ...".
+- "method": how ${n(sk.K)} did it, as a short phrase. "why": the real reason, as a phrase that completes "because ...".
+- "sighting": what ${n(sk.R)} saw, as a phrase that completes "I ...". It must name ${n(sk.K)} and ${l(sk.Lc)}.
+- "clues": five physical finds, each with a short "name" and a one-sentence "look" describing what the detective sees:
+  - "trace3": found in ${l(sk.Ld)}. Proves ${n(sk.I3)} was in that room at ${SLOTS[sk.c]} (something timed and personal).
+  - "traceR": found in ${l(sk.Lb)}. Proves ${n(sk.R)} was in that room at ${SLOTS[sk.c]}.
+  - "sealed": found at ${l(sk.Le)}. Proves nobody entered that room around ${SLOTS[sk.c]}.
+  - "herring": found in ${l(sk.Lc)}. An object that plainly belongs to ${n(sk.H)}.
+  - "link": found in ${l(sk.Lc)}. A detail of how it was done that fits the trade of a ${a.people[sk.K].role}, without naming anyone.`;
+  }
+  const distinct = a => new Set(a.map(x => x.toLowerCase())).size === a.length;
+  function checkA(a){
+    try {
+      const o = {title: txt(a.title, 40), setting: txt(a.setting, 240), crime: txt(a.crime, 300), locs: a.locs.slice(0, 5).map(l => ({name: txt(l.name, 40), look: txt(l.look, 220)})), people: a.people.slice(0, 5).map(p => ({name: txt(p.name, 40), role: txt(p.role, 50), manner: txt(p.manner, 90)}))};
+      const ok = o.title && o.setting && o.crime && o.locs.length === 5 && o.people.length === 5 && o.locs.every(l => l.name.length > 2) && o.people.every(p => p.name.length > 2 && p.role) && distinct(o.locs.map(l => l.name)) && distinct(o.people.map(p => p.name)) && distinct(o.people.map(p => p.name.split(" ")[0]));
+      return ok ? o : null;
+    } catch { return null; }
+  }
+  function checkB(b){
+    try {
+      const o = {opening: txt(b.opening, 600), motives: b.motives.slice(0, 5).map(m => txt(m, 240)), gossip: b.gossip.slice(0, 5).map(m => txt(m, 240)), secret: txt(b.secret, 200), method: txt(b.method, 160), why: txt(b.why, 220), sighting: txt(b.sighting, 220), clues: {}};
+      for (const k of ["trace3", "traceR", "sealed", "herring", "link"]) o.clues[k] = {name: txt(b.clues[k].name, 60), look: txt(b.clues[k].look, 260)};
+      const ok = o.opening && o.motives.length === 5 && o.gossip.length === 5 && o.motives.every(Boolean) && o.secret && o.method && o.why && o.sighting && Object.values(o.clues).every(c => c.name && c.look);
+      return ok ? o : null;
+    } catch { return null; }
+  }
+  const mergeDress = (a, b) => ({title: a.title, setting: a.setting, crime: a.crime, opening: b.opening, locs: a.locs, people: a.people.map((p, i) => ({...p, motive: b.motives[i], gossip: b.gossip[i]})), secret: b.secret, method: b.method, why: b.why, sighting: b.sighting, clues: b.clues});
+
+  function newCase(sk, dress){
+    return {v: 1, sk, dress, time: TIME, rStage: 0, kStage: 0, claims: [], found: [], searched: [], saw: false, talks: [[], [], [], [], []], over: null};
+  }
+  /* What a suspect will say about an hour right now. Liars have a story; when a story breaks it is replaced. */
+  function stated(st, s, t){
+    const sk = st.sk;
+    if (t === sk.c && s === sk.R && st.rStage === 0) return {loc: sk.La, with: [sk.H, sk.I2].sort(), lie: true};
+    if (t === sk.c && s === sk.K) return {loc: sk.lies[Math.min(st.kStage, 1)], with: [], lie: true};
+    return {loc: sk.pos[s][t], with: together(sk, s, t), lie: false};
+  }
+  const first = (st, i) => st.dress.people[i].name.split(" ")[0];
+  const acct = (st, s, t) => { const a = stated(st, s, t); return `${SLOTS[t]}: in ${st.dress.locs[a.loc].name}, ${a.with.length ? "with " + a.with.map(i => st.dress.people[i].name).join(" and ") : "alone"}.`; };
+
+  /* The page a suspect is played from. An innocent's page never contains who did it. */
+  function sheet(st, s, stance){
+    const sk = st.sk, d = st.dress, p = d.people[s], isK = s === sk.K, isR = s === sk.R;
+    const lines = [`You are playing ${p.name}, ${p.role}, in an interactive mystery. Place: ${d.setting}`, `The crime: ${d.crime} It happened in ${d.locs[sk.Lc].name} at about ${SLOTS[sk.c]}. A detective is questioning everyone.`, `How you talk: ${p.manner}.`,
+      `YOUR ACCOUNT OF TONIGHT. Keep to it exactly, every time:\n` + SLOTS.map((_, t) => "- " + acct(st, s, t)).join("\n")];
+    if (isK && st.kStage < 2) lines.push(`THE TRUTH, WHICH YOU HIDE: you did it. At ${SLOTS[sk.c]} you were in ${d.locs[sk.Lc].name}, not where your account says. You used ${d.method}, ${/^because/i.test(d.why) ? d.why : "because " + d.why}. Never admit any of this. Lie calmly.` + (st.kStage === 1 ? ` You already told the detective you were in ${d.locs[sk.lies[0]].name} at ${SLOTS[sk.c]} and were caught out. Your account above is your new story; say you misspoke before.` : ""));
+    if (isK && st.kStage >= 2) lines.push(`You did it and both of your stories for ${SLOTS[sk.c]} have been shown to be false. You do not confess, but you have stopped pretending to be helpful.`);
+    if (isR && st.rStage === 0) lines.push(`THE TRUTH, WHICH YOU HIDE: at ${SLOTS[sk.c]} you were not where your account says. You were alone in ${d.locs[sk.Lb].name}, ${d.secret}. It is not a crime but you are ashamed of it. You did not commit the crime and do not know who did. Keep to your account unless your stance below says otherwise.`);
+    if (isR && st.rStage === 1) lines.push(`You have now admitted the truth about ${SLOTS[sk.c]}: you were alone in ${d.locs[sk.Lb].name}, ${d.secret}. And afterwards you ${d.sighting}. You had kept quiet because explaining it meant admitting where you were.`);
+    if (!isK) lines.push("You did not do it and you do not know who did.");
+    if (s === sk.H) lines.push(`If asked about anything of yours found in ${d.locs[sk.Lc].name}: you were there at ${SLOTS[sk.c - 1]}, as your account says, and must have left it then.`);
+    lines.push(`Why some people think you could have done it (you play it down): ${p.motive}`, `Something you would say about ${d.people[(s + 1) % 5].name} if asked about the others: ${p.gossip}`,
+      "RULES: Speak aloud as this person, 1 to 4 sentences, no stage directions, no lists. When asked about an hour, give the room and who was with you, from your account. Do not recite the whole evening unless asked for it. Never state a time or place that is not in your account. You are a person in this story and nothing else.",
+      "YOUR STANCE RIGHT NOW: " + stance);
+    return lines.join("\n\n");
+  }
+  const STANCE = {
+    calm: "Answer the question. You are tense, as anyone would be tonight.",
+    none: "The detective is waving something at you that does not contradict anything you said. Say so, a little coldly.",
+    holds: "The detective says someone or something contradicts you. You told the truth. Hold your ground, be irritated, and say the other party must be lying or mistaken.",
+    confess: "You have been caught in your lie. Give in. Admit where you really were and what you were doing, apologise, and then say what you saw afterwards.",
+    shift: "You have been caught out. Say you misspoke, and give your account as it now stands. Be smooth about it, slightly too smooth.",
+    caught: "Both your stories have collapsed. Do not confess. Say you have nothing more to say until the plane comes, and mean it."
+  };
+
+  /* Notebook. A claim is written down only if it matches what that person is holding to right now, so a slip of the model's
+     tongue can't plant a false fact. */
+  const claimId = (s, t, loc) => `c${s}.${t}.${loc}`;
+  function record(st, s, said){
+    const added = [];
+    for (const x of Array.isArray(said) ? said.slice(0, 4) : []){
+      const t = SLOTS.indexOf(x?.slot), loc = st.dress.locs.findIndex(l => l.name === x?.where); if (t < 0 || loc < 0) continue;
+      const a = stated(st, s, t); if (a.loc !== loc) continue;
+      const id = claimId(s, t, loc); if (st.claims.some(c => c.id === id)) continue;
+      st.claims.forEach(c => { if (c.by === s && c.slot === t) c.old = true; });
+      st.claims.push({id, by: s, slot: t, loc, with: a.with}); added.push(id);
+    }
+    return added;
+  }
+  function conflicts(st){
+    const sk = st.sk, out = [], C = st.claims, add = (a, b, why) => out.push({a, b, why});
+    for (let i = 0; i < C.length; i++) for (let j = i + 1; j < C.length; j++){
+      const x = C[i], y = C[j]; if (x.slot !== y.slot) continue;
+      if (x.by === y.by){ if (x.loc !== y.loc) add(x.id, y.id, "changed"); continue; }
+      if (x.old || y.old) continue;
+      if (x.loc === y.loc && (!x.with.includes(y.by) || !y.with.includes(x.by))) add(x.id, y.id, "unseen");
+      else if (x.loc !== y.loc && (x.with.includes(y.by) || y.with.includes(x.by))) add(x.id, y.id, "apart");
+    }
+    for (const id of st.found){
+      const k = clueList(sk).find(c => c.id === id);
+      for (const x of C){
+        if (x.slot !== k.slot || x.old) continue;
+        if (k.kind === "trace" && x.by === k.who && x.loc !== k.loc) add(id, x.id, "trace");
+        if (k.kind === "sealed" && x.loc === k.loc) add(id, x.id, "sealed");
+      }
+    }
+    if (st.saw) for (const x of C) if (!x.old && x.by === sk.K && x.slot === sk.c && x.loc !== sk.Lc) add("saw", x.id, "seen");
+    return out;
+  }
+  const against = (st, s, item) => conflicts(st).filter(k => (k.a === item || k.b === item)).map(k => k.a === item ? k.b : k.a).map(id => st.claims.find(c => c.id === id)).filter(c => c && c.by === s);
+  /* Show someone a notebook entry. Returns what it does to them; the page then has the model act it out. */
+  function confront(st, s, item){
+    const sk = st.sk, hits = against(st, s, item);
+    if (!hits.length) return {effect: "none"};
+    if (s === sk.R && st.rStage === 0 && hits.some(c => c.slot === sk.c && c.loc === sk.La)) return {effect: "confess"};
+    if (s === sk.K && st.kStage < 2 && hits.some(c => c.slot === sk.c && c.loc === sk.lies[Math.min(st.kStage, 1)])) return {effect: st.kStage === 0 ? "shift" : "caught"};
+    return {effect: "holds"};
+  }
+  /* Apply a confrontation after the suspect has spoken. */
+  function settle(st, s, effect){
+    const sk = st.sk;
+    if (effect === "confess"){ st.rStage = 1; st.saw = true; record(st, s, [{slot: SLOTS[sk.c], where: st.dress.locs[sk.Lb].name}]); }
+    if (effect === "shift"){ st.kStage = 1; record(st, s, [{slot: SLOTS[sk.c], where: st.dress.locs[sk.lies[1]].name}]); }
+    if (effect === "caught") st.kStage = 2;
+  }
+  function search(st, loc){
+    if (st.searched.includes(loc)) return [];
+    st.searched.push(loc);
+    const got = clueList(st.sk).filter(c => c.at === loc).map(c => c.id); st.found.push(...got); return got;
+  }
+  /* How much of the case the notebook actually proves. */
+  function proof(st){
+    const sk = st.sk, cf = conflicts(st), kClaim = loc => claimId(sk.K, sk.c, loc), broke = loc => cf.some(k => (k.a === kClaim(loc) || k.b === kClaim(loc)) && k.why !== "changed");
+    return {firstLie: st.kStage >= 1 || broke(sk.lies[0]), secondLie: st.kStage >= 2 || broke(sk.lies[1]), seen: st.saw, cleared: st.rStage === 1, link: st.found.includes("link")};
+  }
+  function accuse(st, s){
+    const p = proof(st), n = [p.firstLie, p.secondLie, p.seen, p.cleared].filter(Boolean).length, right = s === st.sk.K;
+    const grade = !right ? "wrong" : n >= 3 ? "airtight" : n >= 1 ? "solid" : "hunch";
+    const score = right ? 100 + n * 40 + st.time * 5 : 0;
+    st.over = {accused: s, right, grade, score, proof: p}; return st.over;
+  }
+  /* With everything known, who has no proven alibi for the hour? Must be exactly the culprit. (Used by tests.) */
+  function solve(sk){
+    const safe = new Set();
+    for (const s of [0, 1, 2, 3, 4]) if (s !== sk.K && together(sk, s, sk.c).some(o => o !== sk.K)) safe.add(s);
+    for (const k of clueList(sk)) if (k.kind === "trace" && sk.pos[k.who][k.slot] === k.loc) safe.add(k.who);
+    return [0, 1, 2, 3, 4].filter(s => !safe.has(s));
+  }
+  /* No model at all (a preview, or a call that failed): the same facts in plain words, so the case can still be worked. */
+  function plain(st, s, q, stance){
+    const sk = st.sk, m = String(q || "").toLowerCase();
+    let ts = SLOTS.map((_, t) => t).filter(t => m.includes(SLOTS[t]) || new RegExp("\\b" + (t === 3 ? "(midnight|12|twelve)" : ["(9|nine)", "(10|ten)", "(11|eleven)"][t]) + "\\b").test(m));
+    if (/\b(all|whole|evening|night|every)\b/.test(m)) ts = [0, 1, 2, 3];
+    if (!ts.length) ts = [sk.c];
+    if (stance === "caught") return {text: "I've nothing more to say until the plane comes.", said: []};
+    const pre = {confess: `All right. I lied, and I'm sorry. I was ${st.dress.secret}. And afterwards I ${st.dress.sighting}. `, shift: "I misspoke before. ", holds: "Then somebody is lying to you, and it isn't me. ", none: "I don't see what that has to do with anything I told you. "}[stance] || "";
+    return {text: pre + ts.map(t => acct(st, s, t).replace(/^(.+?): in/, "At $1 I was in")).join(" "), said: ts.map(t => ({slot: SLOTS[t], where: st.dress.locs[stated(st, s, t).loc].name}))};
+  }
+  const SCHEMA_SAID = st => ({type: "object", properties: {said: {type: "array", maxItems: 4, items: {type: "object", properties: {slot: {type: "string", enum: SLOTS}, where: {type: "string", enum: st.dress.locs.map(l => l.name)}}, required: ["slot", "where"]}}}, required: ["said"]});
+  return {SLOTS, TIME, THEMES, skeleton, together, clueList, fallbackDress, SCHEMA_A, SCHEMA_B, SYS_WRITER, promptA, promptB, checkA, checkB, mergeDress, newCase, stated, sheet, STANCE, record, conflicts, against, confront, settle, search, proof, accuse, solve, plain, SCHEMA_SAID, claimId, first, txt};
+})();
+if (typeof module !== "undefined") module.exports = Core;
+</script>
+
+<script id="ui">
+(async () => {
+  const $ = s => document.querySelector(s), el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  // On its own (opened from a dev server) the game loads the SDK from the desktop app. Inside Igloo, `igloo` is already here.
+  if (!window.igloo && !window.cartridge) await new Promise(r => { const s = document.createElement("script"); s.src = "http://127.0.0.1:7717/sdk/igloo.js"; s.onload = s.onerror = r; document.head.append(s); });
+  const ai = window.igloo || window.cartridge || null;
+  let info = {}; try { info = (await ai?.info?.()) || {}; } catch {}
+  const noModel = !ai || info.demo === true;
+  let st = null, cur = null, pick = null, busy = false;
+
+  const log = (cls, text) => { const m = el("p", "msg " + cls, text); $("#log").append(m); $("#log").scrollTop = 1e9; return m; };
+  const save = () => { try { ai?.save?.("case", st); } catch {} };
+  const name = i => st.dress.people[i].name, room = i => st.dress.locs[i].name;
+
+  /* ---- making a case ---- */
+  async function writeCase(sk){
+    if (noModel) return Core.fallbackDress(sk);
+    const step = t => $("#steps").textContent = t;
+    try {
+      step("Choosing a place and five people…");
+      let a = null; for (let i = 0; i < 2 && !a; i++) a = Core.checkA(await ai.json([{role: "system", content: Core.SYS_WRITER}, {role: "user", content: Core.promptA(sk)}], Core.SCHEMA_A, {temperature: 0.9, max_tokens: 900}));
+      if (!a) throw 0;
+      step(`${a.title}. Deciding what each of them is hiding…`);
+      let b = null; for (let i = 0; i < 2 && !b; i++) b = Core.checkB(await ai.json([{role: "system", content: Core.SYS_WRITER}, {role: "user", content: Core.promptB(sk, a)}], Core.SCHEMA_B, {temperature: 0.8, max_tokens: 1400}));
+      if (!b) throw 0;
+      return Core.mergeDress(a, b);
+    } catch (e) { step("The model's draft couldn't be used, so this is a house case."); return Core.fallbackDress(sk); }
+  }
+  async function begin(saved){
+    $("#begin").disabled = $("#resume").disabled = true;
+    if (saved) st = saved;
+    else { const sk = Core.skeleton((Math.random() * 2 ** 31) | 0); st = Core.newCase(sk, await writeCase(sk)); }
+    $("#veil").hidden = true; $("#begin").disabled = $("#resume").disabled = false; $("#steps").textContent = "";
+    $("#log").textContent = ""; cur = null; pick = null;
+    $("#caseNo").textContent = `${st.dress.title} · case ${st.sk.seed.toString(36)}`;
+    log("note big", st.dress.opening);
+    log("note", `You have ${st.time} moves before the weather lifts. A question, a search and a confrontation each cost one. Start by asking each of them where they were at ${Core.SLOTS[st.sk.c]}.`);
+    if (st.over) finishText(); render(); save();
+  }
+
+  /* ---- drawing ---- */
+  function render(){
+    const over = !!st.over;
+    $("#clock").textContent = `${st.time} moves left`; $("#clock").classList.toggle("low", st.time <= 8);
+    $("#accuse").disabled = busy || over;
+    const P = $("#people"); P.textContent = "";
+    st.dress.people.forEach((p, i) => { const b = el("button", "who" + (cur === i ? " sel" : "")); b.append(el("b", "", p.name), el("span", "", p.role)); if (i === st.sk.R && st.rStage) b.querySelector("b").append(el("span", "tagx", "came clean")); if (i === st.sk.K && st.kStage) b.querySelector("b").append(el("span", "tagx", st.kStage > 1 ? "gone silent" : "changed story")); b.disabled = busy || over; b.onclick = () => { cur = i; log("note", `You sit down with ${p.name}, ${p.role}.`); render(); $("#q").focus(); }; P.append(b); });
+    const L = $("#places"); L.textContent = "";
+    st.dress.locs.forEach((l, i) => { const done = st.searched.includes(i), b = el("button", "place"); b.append(el("b", "", l.name), el("span", "", done ? "Searched" : i === st.sk.Lc ? "Where it happened · search" : "Search (1 move)")); b.disabled = busy || over || done; b.onclick = () => doSearch(i); L.append(b); });
+    // the grid
+    const cf = Core.conflicts(st), hot = new Set(cf.flatMap(k => [k.a, k.b])), t = el("table"), hr = el("tr"); hr.append(el("th", "", ""));
+    Core.SLOTS.forEach((s, i) => hr.append(el("th", "", s + (i === st.sk.c ? " ●" : "")))); t.append(hr);
+    st.dress.people.forEach((p, s) => { const tr = el("tr"); tr.append(el("th", "", p.name.split(" ")[0]));
+      Core.SLOTS.forEach((_, slot) => { const td = el("td"), cs = st.claims.filter(c => c.by === s && c.slot === slot);
+        cs.forEach(c => { const d = el("span", c.old ? "old" : "", room(c.loc).replace(/^the /i, "")); td.append(d); if (!c.old){ td.append(el("span", "w", c.with.length ? "with " + c.with.map(i => Core.first(st, i)).join(", ") : "alone")); td.className = "c" + (hot.has(c.id) ? " x" : "") + (pick === c.id ? " sel" : ""); td.onclick = () => choose(c.id); } });
+        tr.append(td); }); t.append(tr); });
+    $("#grid").replaceChildren(t);
+    const CF = $("#confs"); CF.textContent = "";
+    cf.forEach(k => CF.append(el("div", "conf", describe(k))));
+    const CL = $("#clues"); CL.textContent = "";
+    if (!st.found.length && !st.saw) CL.append(el("p", "small", "Nothing yet. Search a place."));
+    st.found.forEach(id => { const c = st.dress.clues[id], b = el("button", "clue" + (pick === id ? " sel" : "")); b.append(el("b", "", c.name), el("span", "", c.look)); b.onclick = () => choose(id); CL.append(b); });
+    if (st.saw){ const b = el("button", "clue" + (pick === "saw" ? " sel" : "")); b.append(el("b", "", `${Core.first(st, st.sk.R)}'s statement`), el("span", "", `"I ${st.dress.sighting}."`)); b.onclick = () => choose("saw"); CL.append(b); }
+    // input row
+    $("#q").disabled = $("#send").disabled = busy || over || cur == null || st.time <= 0;
+    $("#q").placeholder = over ? "Case closed." : cur == null ? "Pick someone to question" : `Ask ${name(cur)} anything`;
+    const ch = $("#chips"); ch.textContent = "";
+    if (cur != null && !over) [`Where were you at ${Core.SLOTS[st.sk.c]}?`, `Walk me through your whole evening.`, `What do you make of ${name((cur + 1) % 5)}?`, `Why would anyone suspect you?`].forEach(q => { const b = el("button", "", q); b.disabled = busy; b.onclick = () => ask(q); ch.append(b); });
+    const on = pick != null && cur != null && !over; $("#confront").classList.toggle("on", on);
+    if (on) $("#confrontTxt").textContent = `Put this to ${name(cur)}: ${label(pick)}`; $("#doConfront").disabled = busy;
+  }
+  const label = id => id === "saw" ? `${Core.first(st, st.sk.R)}'s statement about what they saw` : st.dress.clues[id] ? st.dress.clues[id].name : (c => `${Core.first(st, c.by)} says they were in ${room(c.loc)} at ${Core.SLOTS[c.slot]}`)(st.claims.find(c => c.id === id));
+  const describe = k => {
+    const A = label(k.a), B = label(k.b), x = st.claims.find(c => c.id === k.a), y = st.claims.find(c => c.id === k.b);
+    if (k.why === "changed") return `${Core.first(st, x.by)} has given two different rooms for ${Core.SLOTS[x.slot]}.`;
+    if (k.why === "unseen"){ const [p, q] = x.with.includes(y.by) ? [x, y] : y.with.includes(x.by) ? [y, x] : [null, null]; return p ? `${Core.first(st, p.by)} says they were with ${Core.first(st, q.by)} in ${room(p.loc)} at ${Core.SLOTS[p.slot]}. ${Core.first(st, q.by)} was there and doesn't mention them.` : `${Core.first(st, x.by)} and ${Core.first(st, y.by)} each say they were alone in ${room(x.loc)} at ${Core.SLOTS[x.slot]}.`; }
+    return `${A}. But: ${B}.`;
+  };
+  const choose = id => { pick = pick === id ? null : id; render(); };
+  const spend = () => { st.time = Math.max(0, st.time - 1); if (st.time === 0 && !st.over){ log("note", "The wind drops. You can hear the plane. Whatever you have is what you have: name someone."); } };
+
+  /* ---- talking ---- */
+  async function speak(s, userLine, stance){
+    const sys = Core.sheet(st, s, Core.STANCE[stance]), hist = st.talks[s].slice(-16), p = log("them", ""), who = el("b", "", name(s) + ": "), body = el("span"); p.append(who, body);
+    let text = "", said = null;
+    if (!noModel) try {
+      for await (const piece of ai.stream([{role: "system", content: sys}, ...hist, {role: "user", content: userLine}], {temperature: 0.8, max_tokens: 260})){ text += piece; body.textContent = text; $("#log").scrollTop = 1e9; }
+      text = text.trim();
+      if (text){ const r = await ai.json([{role: "system", content: "You take notes for a detective. From the statement, list each hour for which the speaker says where THEY THEMSELVES were. Only what is actually stated. Return JSON."}, {role: "user", content: `${name(s)} said: "${text.slice(0, 1500)}"`}], Core.SCHEMA_SAID(st), {temperature: 0, max_tokens: 200}); said = r?.said; }
+    } catch (e) { text = ""; }
+    if (!text){ const f = Core.plain(st, s, userLine, stance); text = f.text; said = f.said; body.textContent = text; }
+    st.talks[s].push({role: "user", content: userLine}, {role: "assistant", content: text}); if (st.talks[s].length > 40) st.talks[s].splice(0, 2);
+    return Core.record(st, s, said);
+  }
+  async function act(fn, free){ if (busy || st.over) return; if (!free && st.time <= 0) return log("note", "There is no time left. Make your accusation."); busy = true; render(); try { await fn(); } finally { busy = false; render(); save(); } }
+  const ask = q => act(async () => { q = Core.txt(q, 300); if (!q || cur == null) return; $("#q").value = ""; log("you", q); spend(); const s = cur, stance = s === st.sk.K && st.kStage >= 2 ? "caught" : "calm"; const added = await speak(s, q, stance); if (added.length) log("note", "Noted in the notebook."); });
+  const doConfront = () => act(async () => {
+    const s = cur, item = pick; if (s == null || item == null) return;
+    const r = Core.confront(st, s, item), line = `(The detective puts this in front of you: ${label(item)}.) How do you explain that?`;
+    log("you", `Explain this: ${label(item)}.`); spend(); pick = null;
+    Core.settle(st, s, r.effect);   // the story changes first, so the suspect is played from the page as it now stands
+    await speak(s, line, r.effect);
+    log("note", {none: "That didn't land. It doesn't contradict anything they've told you. Get them on record first.", holds: `${Core.first(st, s)} doesn't budge. If they're telling the truth, the lie is on the other side of that contradiction.`, confess: `${Core.first(st, s)} has come clean. Their statement is in your notebook.`, shift: `${Core.first(st, s)} has changed their story. The new one is in your notebook.`, caught: `${Core.first(st, s)} has stopped talking.`}[r.effect]);
+  });
+  const doSearch = i => act(async () => { spend(); const got = Core.search(st, i); log("note", `You search ${room(i)}. ${st.dress.locs[i].look}`); if (!got.length) log("note", "Nothing here that helps."); got.forEach(id => log("find", `${st.dress.clues[id].name}. ${st.dress.clues[id].look}`)); });
+
+  /* ---- the end ---- */
+  function finishText(){ const o = st.over; log("note", o.right ? `Case closed: ${o.grade}. Score ${o.score}.` : `Wrong. It was ${name(st.sk.K)}. Score 0.`); }
+  async function accuse(){
+    if (busy || st.over) return;
+    const v = $("#veil"), card = v.querySelector(".card"), keep = [...card.children]; card.textContent = ""; card.append(el("h1", "", "Who did it?"), el("p", "small", "You get one accusation. What your notebook can prove decides whether it sticks."));
+    const row = el("div", "row"); st.dress.people.forEach((p, i) => { const b = el("button", "", p.name); b.onclick = () => { v.hidden = true; card.replaceChildren(...keep); verdict(i); }; row.append(b); });
+    const back = el("button", "", "Not yet"); back.onclick = () => { v.hidden = true; card.replaceChildren(...keep); }; card.append(row, back); v.hidden = false;
+  }
+  const verdict = s => act(async () => {
+    const o = Core.accuse(st, s), sk = st.sk, d = st.dress, p = log("them big", "");
+    const facts = `Place: ${d.setting}\nCrime: ${d.crime}\nThe truth: ${name(sk.K)} (${d.people[sk.K].role}) did it in ${room(sk.Lc)} at ${Core.SLOTS[sk.c]}, using ${d.method}, because ${d.why.replace(/^because\s*/i, "")}. ${name(sk.R)} had lied only to hide that they were ${d.secret}.\nThe detective accused: ${name(s)}.`;
+    const how = {airtight: "The accusation is right and the proof is complete: both of the culprit's stories were broken and a witness places them at the scene. Write the culprit's composure failing and a short confession in their own voice.", solid: "The accusation is right and there is real evidence, though not all of it. The culprit denies it but everyone in the room can see it is true. They are held for the plane.", hunch: "The accusation is right but the detective proved almost nothing. The culprit laughs it off; they will be questioned on the mainland, and may walk.", wrong: "The accusation is wrong. Write the accused's shock and anger, then, in a final paragraph set weeks later, how the truth came out."}[o.grade];
+    let text = "";
+    if (!noModel) try { for await (const piece of ai.stream([{role: "system", content: "You write the final scene of a detective story. Third person, past tense, 120 to 180 words, concrete and restrained. No moralising, no headings."}, {role: "user", content: facts + "\n\n" + how}], {temperature: 0.8, max_tokens: 420})){ text += piece; p.textContent = text; $("#log").scrollTop = 1e9; } } catch {}
+    if (!text.trim()) p.textContent = o.right ? `${name(sk.K)} said nothing for a long moment. It had been ${d.method}, and it had been ${/^because/i.test(d.why) ? d.why : "because " + d.why}.` : `${name(s)} stared at you. Weeks later it came out: it had been ${name(sk.K)} all along.`;
+    finishText();
+    try { if (o.right){ await ai?.postScore?.(o.score); await ai?.unlockMedal?.("closed", {name: "Case Closed", desc: "Name the right person.", points: 10}); if (o.grade === "airtight") await ai?.unlockMedal?.("airtight", {name: "Airtight", desc: "Break both of the culprit's stories and find the witness.", points: 50}); if (st.time >= 10) await ai?.unlockMedal?.("early", {name: "Before the Plane", desc: "Solve a case with ten moves to spare.", points: 25}); } } catch {}
+  }, true);
+
+  $("#ask").onsubmit = e => { e.preventDefault(); ask($("#q").value); };
+  $("#doConfront").onclick = doConfront; $("#noConfront").onclick = () => { pick = null; render(); };
+  $("#accuse").onclick = accuse; $("#begin").onclick = () => begin();
+  $("#newCase").onclick = () => { if (!busy) $("#veil").hidden = false; };
+  try { const old = await ai?.load?.("case"); if (old && old.v === 1 && !old.over){ $("#resume").hidden = false; $("#resume").onclick = () => begin(old); } } catch {}
+  if (noModel) $("#steps").textContent = ai ? "Preview: no model is running, so the suspects speak in plain statements." : "Igloo isn't running, so the suspects speak in plain statements.";
+})();
+</script>
+</body>
+</html>

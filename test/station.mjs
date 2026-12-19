@@ -191,6 +191,9 @@ test("run: starts llama-server, waits for it, and proxies chat", async () => {
   assert.equal((await call("/igloo/run", {method: "POST", body: {key: "bad"}})).status, 404, "not installed");
   const run = await call("/igloo/run", {method: "POST", body: {key: "tiny"}}); assert.equal(run.status, 200); assert.equal(run.json.running.key, "tiny");
   const models = await call("/v1/models"); assert.deepEqual(models.json.data.map(m => [m.id, m.ready]), [["tiny", true]]);
+  // a game can ask how capable the running model is and how much it reads at once
+  const hi = (await call("/igloo/hello", {admin: false})).json; assert.equal(hi.tier, "pocket"); assert.equal(hi.context, 8192);
+  assert.equal((await call("/igloo/models")).json.models.find(m => m.key === "tiny").ctx, 8192);
   const r = await call("/v1/chat/completions", {method: "POST", body: {model: "whatever", messages: [{role: "user", content: "hi"}], extra_body: {enable_thinking: false}}});
   assert.equal(r.json.choices[0].message.content, "Spoken by the fake llama server.");
   assert.deepEqual(r.json.echo, {model: "tiny", kwargs: {enable_thinking: false}, format: null, extra_body: false, keys: ["chat_template_kwargs", "max_tokens", "messages", "model", "stream"], max_tokens: 4096, cors: "localhost", keyed: true, keyOnArgv: false});
@@ -252,6 +255,7 @@ test("an existing server (Ollama, LM Studio) can be the backend", async () => {
   assert.deepEqual((await call("/igloo/server", {method: "POST", body: {url: u, key: "sk-local"}})).json.models, ["muse-glimmer:30b", "llama3.2:1b"]);
   const list = (await call("/igloo/models")).json.models; assert.equal(list.find(m => m.key === "ext:muse-glimmer:30b").tier, "studio");
   await call("/igloo/run", {method: "POST", body: {key: "ext:muse-glimmer:30b"}});
+  const hi = (await call("/igloo/hello")).json; assert.equal(hi.tier, "studio"); assert.equal(hi.context, 0, "someone else's server: its window is not ours to know");
   const r = await call("/v1/chat/completions", {method: "POST", body: {messages: [{role: "user", content: "hi"}], extra_body: {enable_thinking: false}}});
   assert.equal(r.json.choices[0].message.content, "From the other server."); assert.ok(r.json.usage.extra.decode_tokens_per_s > 0);
   assert.equal(seen[0].auth, "Bearer sk-local"); assert.equal(seen[0].body.model, "muse-glimmer:30b"); assert.ok(!("extra_body" in seen[0].body) && !("chat_template_kwargs" in seen[0].body));

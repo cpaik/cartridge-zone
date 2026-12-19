@@ -160,11 +160,12 @@ A game needs one call. Include the SDK and ask for words:
 - `src/discover.js`: browse, search, game and creator pages, votes, onboarding
 - `scripts/shelf.mjs`, `scripts/stats.mjs`, `.github/`: the submission pipeline, community stats snapshotter, and CI checks
 - `src/arcade.js`: uploaded games, the hardened sandbox, OpenAI-compatible bridge, and live Model Inspector
-- `games/`: bundled example games
+- `games/`: bundled games: the three Studio games, and two small examples (`zoltar.html`, `starter.html`)
 - `src/app.js`: the UI, local server adapter, portraits, Web Audio SFX, and model calls
 - `python3 build.py index.html`: assembles the single-file page. Work that hasn't been playtested on a real GPU is built to `dev.html` first (`python3 build.py dev.html`, served at `/dev.html`) and promoted to `index.html` afterwards.
 - `node test/unit.js`, `node test/sim.js`, and `node test/mc.js`: unit tests, scripted players, and Monte Carlo balance checks
-- `node test/platform.js`: the model catalog, reasoning-text filters, daily picks, streaks, coins and wizard drafts
+- `node test/platform.js`: the model catalog, reasoning-text filters, daily picks, streaks, coins, wizard drafts and the per-tier budget for games
+- `node test/games.js`: the rules of the bundled Studio games, with no model
 - `node test/station.mjs`: the desktop service (permissions, pairing, downloads, the engine, first-run setup, running a model, the game endpoints)
 - `?dev` in the URL exposes `window.CZ` for scripted playtests against a real model. `CZ.fake(engine, tier, modelKey)` swaps in a scripted engine so the real code paths can be tested without a GPU.
 
@@ -221,6 +222,23 @@ Uploaded games get the same features through `igloo.player()`, `igloo.unlockMeda
   3. A maintainer adds the **approved** label. The Action writes the item to `community/index.json` (games go to `community/games/`), closes the issue and rebuilds the site.
 
   Games over 60 KB come in by pull request instead.
+
+## Studio games
+
+Three bundled games are built for a Studio model (Muse Glimmer 30B or similar) in the desktop app. The four carts below ask a small model for one short line at a time. These ask for the things a small model can't do: invent a consistent case, play several people who each know different things, read a free-text order and turn it into a plan, act on its own judgement inside a simulation.
+
+- **Whiteout** (`games/whiteout.html`): a new fair-play mystery every time. Code builds the puzzle: who was where each hour, who did it, who is lying for another reason, which find proves what. It is checked to have exactly one answer. The model invents the place and the five people, plays all of them from a private page each (an innocent's page never says who did it), and after every answer notes what the suspect claimed. A claim goes in the notebook only if it matches what that suspect is holding to, so a slip can't plant a false fact. The notebook finds contradictions by itself; you break a liar by confronting them with one.
+- **Hearthkeeper** (`games/hearthkeeper.html`): eight weeks of polar night, forty people, a council of four. You rule by writing orders in your own words. The model reads the order into a plan (hands per job, rations, a decision), and you see how it was understood before anything happens. Code does every sum. Each councillor is played with a memory of the whole season, a faction to speak for and a private goal they only state once they trust you. Promises you make in conversation are written down and fall due with your next order.
+- **Inside Voice** (`games/inside-voice.html`): a heist where you are the planner on the radio. Three specialists are each run by the model, each told only what they can see or hear from where they stand, each with a temperament (greedy, jumpy, cocky, literal, loyal). They decide what to do about what you say. The building, the guards' rounds, locks, cameras and every roll are code; an action a crew member can't legally take simply doesn't happen.
+
+The same rule as the carts, moved up a level: **the model proposes, code disposes.** Every answer from the model is held to a JSON schema by the engine and then cleaned again by the game, so nothing it says can add food, open a door or name the wrong culprit. Each game keeps all of its rules in a `<script id="core">` block with no page and no model in it. `node test/games.js` loads those blocks and checks them: 2,000 generated mysteries each have one solution and can be finished in time; 500 seasons stay inside the rules whatever the "model" answers; 1,000 buildings are sound and a crew fed rubbish never walks through a wall.
+
+- On a smaller model the game page says so and offers the way to a Studio model, or *Play anyway*.
+- With no model at all (`?mock`, or a call that fails) each game still plays on plain rules: suspects speak in bare statements, orders are read by counting words, the crew follows instructions literally.
+- A game asks for a tier with `"runtime": "studio"` in `games/manifest.json`, or *Built for: Studio* on the upload form.
+- `igloo.info()` tells a game what it is running on: `tier`, `context` (tokens), and `budget` (`chars` it may send, `maxTokens` it may ask for). A model in the browser gets about 14,000 characters and 1,024 tokens per call; a desktop model with a 16k window gets about 37,000 and 4,096.
+
+Not yet played against the real Muse model: see the pull request.
 
 ## Built-in games
 

@@ -121,7 +121,7 @@ function waitRuntime(sess){
   showGameGate(true);
   return new Promise(r => BR.waiters.push(ok => r(ok !== false && sess === BR.session)));
 }
-function runtimeReady(){ showGameGate(false); BR.waiters.splice(0).forEach(r => r(true)); }
+function runtimeReady(){ showGameGate(false); BR.waiters.splice(0).forEach(r => r(true)); renderTierWarn(); }
 function showGameGate(on){
   const g = $("#gGate"); if (!g) return; g.hidden = !on;
   if (on){
@@ -131,16 +131,22 @@ function showGameGate(on){
     $("#gGateBtn").textContent = isLoc ? (ST.on ? "Start playing" : "Connect local server") : isCached(k) ? "Start runtime" : "Install and play";
   }
 }
-function cleanChat(b){
+/* What is answering right now: its tier, and for a model in the desktop app the context window it was started with. */
+const liveStationModel = () => S.loaded === "local" && ST.on ? ST.models.find(m => m.key === ST.status?.running?.key) || null : null;
+const liveTier = () => !S.loaded ? null : S.loaded !== "local" ? S.loaded : liveStationModel()?.tier || "tower";
+const liveBudget = () => gameBudget(liveStationModel()?.ctx || 0);
+const tierRank = t => GAME_RUNTIMES.indexOf(t);
+function cleanChat(b, B = liveBudget()){
   if (!b || !Array.isArray(b.messages) || !b.messages.length) throw {status:400, message:"messages must be a non-empty array"};
   const text = c => typeof c === "string" ? c : Array.isArray(c) ? c.map(p => typeof p === "string" ? p : p?.text || "").join("\n") : String(c ?? "");
-  let msgs = b.messages.slice(-48).map(m => ({role:["system","user","assistant","developer"].includes(m?.role) ? (m.role === "developer" ? "system" : m.role) : "user", content:text(m?.content).slice(0, 12000)})).filter(m => m.content);
-  const sys = msgs.filter(m => m.role === "system").map(m => m.content).join("\n\n"); msgs = msgs.filter(m => m.role !== "system");
-  while (msgs.reduce((a, m) => a + m.content.length, 0) + sys.length > 14000 && msgs.length > 1) msgs.shift();
+  let msgs = b.messages.slice(-B.msgs).map(m => ({role:["system","user","assistant","developer"].includes(m?.role) ? (m.role === "developer" ? "system" : m.role) : "user", content:text(m?.content).slice(0, B.chars)})).filter(m => m.content);
+  const sys = msgs.filter(m => m.role === "system").map(m => m.content).join("\n\n").slice(0, B.sys); msgs = msgs.filter(m => m.role !== "system");
+  while (msgs.reduce((a, m) => a + m.content.length, 0) + sys.length > B.chars && msgs.length > 1) msgs.shift();
   if (!msgs.length || msgs.at(-1).role !== "user") throw {status:400, message:"The last message must be from the user."};
-  if (sys) msgs.unshift({role:"system", content:sys.slice(0, 8000)});
+  if (msgs.length === 1 && msgs[0].content.length + sys.length > B.chars) msgs[0].content = msgs[0].content.slice(-Math.max(2000, B.chars - sys.length));
+  if (sys) msgs.unshift({role:"system", content:sys});
   const n = (v, a, z, d) => Number.isFinite(+v) ? clamp(+v, a, z) : d;
-  const req = {messages:msgs, temperature:n(b.temperature, 0, 2, 0.7), top_p:n(b.top_p, 0.01, 1, 1), max_tokens:Math.round(n(b.max_tokens ?? b.max_completion_tokens, 1, 1024, 512)),
+  const req = {messages:msgs, temperature:n(b.temperature, 0, 2, 0.7), top_p:n(b.top_p, 0.01, 1, 1), max_tokens:Math.round(n(b.max_tokens ?? b.max_completion_tokens, 1, B.out, 512)),
     presence_penalty:n(b.presence_penalty, -2, 2, 0), frequency_penalty:n(b.frequency_penalty, -2, 2, 0)};
   if (b.stop) req.stop = (Array.isArray(b.stop) ? b.stop : [b.stop]).slice(0, 4).map(String);
   if (b.seed != null && Number.isFinite(+b.seed)) req.seed = +b.seed;
@@ -180,7 +186,7 @@ function renderInspector(){
 }
 async function bridgeHandle(m, reply, sess){
   if (m.path === "models") return reply("done", {object:"list", data:ORDER.map(k => ({id:k, object:"model", owned_by:"igloo", model:RT[k].model, ready:isRunning(k)}))});
-  if (m.path === "info") return reply("done", {runtime:S.loaded, model:liveModel()?.name || null, provider:MOCK ? "demo" : S.loaded === "local" ? "local" : "webllm", voice:typeof voiceMode === "function" ? voiceMode() : "off", demo:MOCK, recommended:BR.game?.runtime || "pocket", cached:Object.fromEntries(TIER_ORDER.map(k => [k, isCached(k)]))});
+  if (m.path === "info") return reply("done", {runtime:S.loaded, model:liveModel()?.name || null, provider:MOCK ? "demo" : S.loaded === "local" ? "local" : "webllm", voice:typeof voiceMode === "function" ? voiceMode() : "off", demo:MOCK, tier:MOCK ? null : liveTier(), context:liveStationModel()?.ctx || 0, budget:(B => ({chars:B.chars, maxTokens:B.out}))(liveBudget()), recommended:BR.game?.runtime || "pocket", cached:Object.fromEntries(TIER_ORDER.map(k => [k, isCached(k)]))});
   if (["player", "medal", "score", "save", "load"].includes(m.path)) return reply("done", gameApi(m.path, m.body || {}));
   if (m.path === "voices") return reply("done", {engine:voiceMode(), voices:VOICE_IDS});
   if (m.path === "speak"){ const b = m.body || {}; return reply("done", {spoken:await sayLine(String(b.text ?? ""), {character:BR.game?.title, speech:{voice:String(b.voice || ""), speed:clamp(+b.speed || 1, 0.7, 1.3)}})}); }
@@ -261,6 +267,19 @@ addEventListener("message", e => {
   const win = e.source, sess = BR.session;
   bridgeHandle(m, (type, data) => { if (sess !== BR.session || !BR.frame) return; try { win.postMessage(type === "error" ? {cz:1, id:m.id, type, error:{status:data.status || 500, message:data.message || String(data)}} : {cz:1, id:m.id, type, data}, "*"); } catch {} }, sess);
 });
+/* A game built for a bigger model than the one running says so, once, and offers the way to get there. */
+function renderTierWarn(){
+  const el = $("#gTierWarn"), g = BR.game; if (!el) return;
+  const want = g?.runtime, have = liveTier();
+  if (!g || MOCK || g._keepTier || !want || tierRank(want) < 0 || (have && tierRank(have) >= tierRank(want)) || (!have && want !== "studio")){ el.hidden = true; return; }
+  const studio = want === "studio", name = studio ? "Studio" : TIERS[want].name;
+  const haveName = have ? (S.loaded === "local" ? LOCAL_MODEL.name : RT[have].model) : "";
+  const inst = studio && ST.on ? ST.models.find(m => m.tier === "studio" && m.installed) : null;
+  el.hidden = false;
+  el.innerHTML = `<span>Built for a <b>${esc(name)}</b> model${studio ? ", which runs in the desktop app" : ""}. ${have ? `${esc(haveName)} is running: expect it to lose the thread.` : "Nothing that size is running here yet."}</span>`
+    + (studio ? (inst && ST.level === "admin" ? `<button type="button" class="go sm" data-gtier="run:${esc(inst.key)}">Switch to ${esc(inst.name)}</button>` : `<a href="#console">${ST.on ? "Get a Studio model" : "Get the desktop app"}</a>`) : `<button type="button" class="go sm" data-gtier="rt:${want}">Switch to ${esc(name)}</button>`)
+    + (have ? `<button type="button" class="ghost sm" data-gtier="keep">Play anyway</button>` : "");
+}
 function renderGameStats(){ const el = $("#gStats"); if (el) el.textContent = `${BR.calls} model ${BR.calls === 1 ? "call" : "calls"} · ${BR.tokens.toLocaleString()} tokens on this device`; }
 
 /* ---------- playing an uploaded game ---------- */
@@ -279,7 +298,7 @@ async function playGame(g){
   const f = document.createElement("iframe");
   f.setAttribute("sandbox", "allow-scripts allow-forms allow-modals allow-pointer-lock"); f.setAttribute("title", g.title); f.setAttribute("referrerpolicy", "no-referrer");
   f.srcdoc = gameDoc(g.html, {strict:!usesCdn}); holder.prepend(f); BR.frame = f;
-  renderGameStats(); renderInspector(); showGameGate(false);
+  renderGameStats(); renderInspector(); showGameGate(false); renderTierWarn();
 }
 
 /* ---------- upload page ---------- */
@@ -299,7 +318,7 @@ function draftGame(){
   const tags = ($("#uTags")?.value || "").split(",").map(t => t.trim().toLowerCase().replace(/[^a-z0-9-]/g, "")).filter(Boolean).slice(0, 5);
   const colors = [$("#uCol0")?.value || "#1a1d2b", $("#uCol1")?.value || "#7c5cff", $("#uCol2")?.value || "#b6f23a"];
   const motif = MOTIFS.includes($("#uMotif")?.value) ? $("#uMotif").value : "disk";
-  const runtime = RUNTIME_IDS.includes($("#uRuntime")?.value) ? $("#uRuntime").value : "pocket";
+  const runtime = GAME_RUNTIMES.includes($("#uRuntime")?.value) ? $("#uRuntime").value : "pocket";
   return {id:$("#uForm").dataset.id || "g-" + title.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 30) + "-" + Date.now().toString(36), title:title.slice(0, 60), author:$("#uAuthor").value.trim().slice(0, 40), blurb:$("#uBlurb").value.trim().slice(0, 160), html, genre:$("#uGenre").value, tags, runtime, colors, motif, added:Date.now()};
 }
 $("#uFile").onchange = async e => { const f = e.target.files[0]; if (f) setDraft(await f.text(), f.name); e.target.value = ""; };
@@ -320,3 +339,10 @@ $("#gActs").onclick = async e => {
 $("#uSubmit").onclick = () => { const g = draftGame(); if (g) submitGame(g); };
 $("#uShare").onclick = () => { const g = draftGame(); if (g) shareGameLink(g); };
 $("#gInspClear")?.addEventListener("click", () => { BR.log = []; renderInspector(); });
+$("#gTierWarn")?.addEventListener("click", async e => {
+  const a = e.target.dataset?.gtier; if (!a) return;
+  if (a === "keep"){ if (BR.game) BR.game._keepTier = true; }
+  else if (a.startsWith("rt:")) await loadRuntime(a.slice(3));
+  else if (a.startsWith("run:")){ try { ST.status = await stFetch("/igloo/run", {body:{key:a.slice(4)}}); DB.rt = "local"; save(); await loadRuntime("local"); await stationRefresh(); } catch (err) { toast(String(err?.message || err)); } }
+  renderTierWarn();
+});

@@ -178,7 +178,7 @@ export async function createStation(opts = {}){
     const out = [];
     for (const m of catalog()){
       const inst = await installed(m.key);
-      out.push({key: m.key, tier: m.tier, name: m.name, by: m.by, note: m.note || "", repo: m.repo || "", custom: !!m.custom, source: "download", gb: inst?.size ? +(inst.size / 1e9).toFixed(1) : m.gb || 0,
+      out.push({key: m.key, tier: m.tier, name: m.name, by: m.by, note: m.note || "", repo: m.repo || "", custom: !!m.custom, source: "download", ctx: m.ctx || 8192, gb: inst?.size ? +(inst.size / 1e9).toFixed(1) : m.gb || 0,
         installed: !!inst, running: st.running?.key === m.key, starting: st.starting?.key === m.key, download: st.downloads[m.key] || null, tps: cfg.speeds[m.key] || 0});
     }
     for (const id of st.external){
@@ -647,6 +647,8 @@ export async function createStation(opts = {}){
   }
 
   /* ---------- http ---------- */
+  // What a game may want to know about the model that is running: how capable (tier) and how much it can read at once (context, in tokens).
+  const runInfo = () => { const r = st.running, m = r && r.kind !== "server" ? catalog().find(x => x.key === r.key) : null; return r ? {tier: m?.tier || cfg.tiers[r.key] || tierForName(r.name), context: m ? m.ctx || 8192 : 0} : {tier: null, context: 0}; };
   const status = () => ({app: "igloo-station", version: VERSION, name: cfg.name, mock: !!opts.mock,
     setup: {done: !!cfg.setup.done, ...st.setup}, engine: st.engine, idled: st.idled || "", devices: cfg.devices.length,
     running: st.running ? {key: st.running.key, name: st.running.name, kind: st.running.kind} : null, starting: st.starting?.key || null, error: st.error,
@@ -765,7 +767,7 @@ export async function createStation(opts = {}){
     }
 
     /* the station's own interface */
-    if (p === "/igloo/hello" && method === "GET") return ok({app: "igloo-station", version: VERSION, name: cfg.name, level, device: device ? {id: device.id, name: device.name} : null, running: st.running?.name || null});
+    if (p === "/igloo/hello" && method === "GET") return ok({app: "igloo-station", version: VERSION, name: cfg.name, level, device: device ? {id: device.id, name: device.name} : null, running: st.running?.name || null, ...runInfo()});
     if (p === "/igloo/pair" && method === "POST") return ok(await pair(await readJson(req), origin, !!tunnel));
     if (p === "/igloo/status" && method === "GET"){ need("play"); return ok(status()); }
     if (p === "/igloo/models" && method === "GET"){ need("play"); return ok({tiers: TIERS, order: TIER_ORDER, models: await listModels(), status: status()}); }

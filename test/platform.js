@@ -1,7 +1,7 @@
 // Pure-logic checks for the model shelf and the platform rules. Run: node test/platform.js
 const fs = require('fs');
 const src = f => fs.readFileSync(__dirname + '/../src/' + f, 'utf8');
-const X = new Function(src('rules.js') + src('carts.js') + src('format.js') + src('models.js') + src('meta.js') + `; return {MODELS, TIERS, TIER_ORDER, modelsIn, chooseModel, buildOf, modelGb, runsHere, recommendTier, stripThink, thinkFilter, genExtra, auditionScore,
+const X = new Function(src('rules.js') + src('carts.js') + src('format.js') + src('models.js') + src('meta.js') + `; return {MODELS, TIERS, TIER_ORDER, modelsIn, chooseModel, buildOf, modelGb, runsHere, recommendTier, stripThink, thinkFilter, genExtra, auditionScore, gameBudget, GAME_RUNTIMES, RUNTIME_IDS,
   dayKey, dayNumOf, dailyFor, applyDailyMod, DAILY_MODS, streakStep, streakAlive, streakBonus, coinsFor, challengeVerdict, draftToCart, mockDraft, cleanPhrases, simTalk, guessEngine,
   validateCart, compileCart, scoreSocial, sanitizeV3, BUILTIN:BUILTIN_V3.map(compileCart), BUILTIN_SRC:BUILTIN_V3, phrasesRe};`)();
 let fails = 0; const ok = (cond, name) => { if (!cond){ fails++; console.log('FAIL', name); } else console.log('ok  ', name); };
@@ -105,5 +105,13 @@ eq(clash.rules.map(r => r.phrases.join('/')), ['storm/thunder', 'shouting'], 'a 
 const bz = X.draftToCart({engine:'barter', item:'brass owl', price:900});
 ok(bz.barter.budget >= bz.barter.floor && bz.barter.floor < bz.barter.price, 'a drafted haggle is winnable');
 eq(X.cleanPhrases(['Storm!', 'the', 'a very long phrase with far too many words in it', 'astronom*', 'storm']), ['storm', 'astronom*'], 'phrase cleaning');
+
+// what an uploaded game may send in one call grows with the model answering it
+eq(X.gameBudget(0), {chars:14000, sys:8000, out:1024, msgs:48}, 'in-browser models keep the small budget');
+eq(X.gameBudget(4096), X.gameBudget(0), 'so does anything under 8k of context');
+ok(X.gameBudget(8192).out === 2048 && X.gameBudget(8192).chars > 14000, 'an 8k desktop model gets more room');
+{ const b = X.gameBudget(16384); ok(b.out === 4096 && b.chars / 3.2 + b.out + 600 <= 16384 && b.sys < b.chars, 'a Studio model: 4k of reply, and prompt plus reply still fit its window'); }
+ok(X.gameBudget(1e9).chars === X.gameBudget(65536).chars, 'the budget is capped however large a window is claimed');
+eq(X.GAME_RUNTIMES, ['pocket', 'desk', 'tower', 'studio'], 'games can ask for Studio'); eq(X.RUNTIME_IDS, ['pocket', 'desk', 'tower'], 'carts stay with the in-browser tiers');
 
 console.log(fails ? `\n${fails} FAILED` : '\nall passed'); process.exit(fails ? 1 : 0);

@@ -46,6 +46,8 @@ jobs:
         run: |
           node test/unit.js
           node test/platform.js
+      - name: Bundled Studio games (their rules, with no model)
+        run: node test/games.js
 
   build:
     needs: test

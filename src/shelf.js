@@ -41,7 +41,7 @@ async function openSharedGame(payload){
   try {
     const o = await unpack(payload); if (typeof o.html !== "string") throw 0;
     const cols = Array.isArray(o.colors) && o.colors.length === 3 ? o.colors.map((c, i) => okHex(c) || ["#1a1d2b", "#7c5cff", "#b6f23a"][i]) : ["#1a1d2b", "#7c5cff", "#b6f23a"];
-    const g = {id:"shared-" + hashId(payload), title:String(o.title || "Shared game").slice(0, 60), author:String(o.author || "").slice(0, 40), blurb:String(o.blurb || "").slice(0, 160), genre:o.genre || "roleplay", tags:Array.isArray(o.tags) ? o.tags.slice(0, 5).map(String) : [], runtime:RUNTIME_IDS.includes(o.runtime) ? o.runtime : "pocket", html:o.html.slice(0, MAX_GAME), shared:true, colors:cols, motif:MOTIFS.includes(o.motif) ? o.motif : "disk", added:Date.now()};
+    const g = {id:"shared-" + hashId(payload), title:String(o.title || "Shared game").slice(0, 60), author:String(o.author || "").slice(0, 40), blurb:String(o.blurb || "").slice(0, 160), genre:o.genre || "roleplay", tags:Array.isArray(o.tags) ? o.tags.slice(0, 5).map(String) : [], runtime:GAME_RUNTIMES.includes(o.runtime) ? o.runtime : "pocket", html:o.html.slice(0, MAX_GAME), shared:true, colors:cols, motif:MOTIFS.includes(o.motif) ? o.motif : "disk", added:Date.now()};
     show("game"); await playGame(g); window.scrollTo(0, 0);
   } catch (e) { console.error(e); toast("That play link is broken or incomplete."); location.hash = "#portal"; }
 }
@@ -69,7 +69,7 @@ async function loadCommunity(){
         if (it.type === "cart" && it.cart){ const v3 = sanitizeV3({...it.cart, id:/^c-[a-z0-9-]+$/.test(it.id) ? it.id : undefined}); const c = runtimeCart(v3); Object.assign(c, {community:true, author:String(it.author || it.login || "").slice(0, 40), login:String(it.login || "").slice(0, 40), added:String(it.added || ""), issue:+it.issue || 0}); COMMUNITY_CARTS.push(c); }
         if (it.type === "game" && /^community\/games\/[a-z0-9-]+\.html$/.test(it.path || "")){
           const cols = Array.isArray(it.colors) && it.colors.length === 3 ? it.colors.map((c, i) => okHex(c) || ["#1a1d2b", "#7c5cff", "#b6f23a"][i]) : ["#1a1d2b", "#7c5cff", "#b6f23a"];
-          COMMUNITY_GAMES.push({id:it.id, title:String(it.title).slice(0, 60), author:String(it.author || it.login || "").slice(0, 40), blurb:String(it.blurb || "").slice(0, 160), genre:it.genre || "roleplay", path:it.path, community:true, login:String(it.login || "").slice(0, 40), added:String(it.added || ""), tags:Array.isArray(it.tags) ? it.tags.slice(0, 5).map(String) : [], runtime:RUNTIME_IDS.includes(it.runtime) ? it.runtime : "pocket", issue:+it.issue || 0, colors:cols, motif:MOTIFS.includes(it.motif) ? it.motif : "disk"});
+          COMMUNITY_GAMES.push({id:it.id, title:String(it.title).slice(0, 60), author:String(it.author || it.login || "").slice(0, 40), blurb:String(it.blurb || "").slice(0, 160), genre:it.genre || "roleplay", path:it.path, community:true, login:String(it.login || "").slice(0, 40), added:String(it.added || ""), tags:Array.isArray(it.tags) ? it.tags.slice(0, 5).map(String) : [], runtime:GAME_RUNTIMES.includes(it.runtime) ? it.runtime : "pocket", issue:+it.issue || 0, colors:cols, motif:MOTIFS.includes(it.motif) ? it.motif : "disk"});
         }
       } catch (e) { console.warn("Skipped a shelf item", it?.id, e); }
     }

@@ -84,6 +84,16 @@ function thinkFilter(){
 /* Extra request fields a model needs. For reasoning models: answer directly, no scratch work. */
 const genExtra = m => m && m.think ? {extra_body:{enable_thinking:false}} : {};
 
+/* How much an uploaded game may send and ask for in one call, by what is answering it.
+   A model inside the browser has a small window. A model in the desktop app has the window the app started it with (ctx, in
+   tokens), so a Studio model gets room for a game that keeps a whole case file or a season of history in its prompt. */
+function gameBudget(ctx){
+  ctx = +ctx || 0;
+  if (ctx < 8192) return {chars:14000, sys:8000, out:1024, msgs:48};
+  const out = ctx >= 16384 ? 4096 : 2048, chars = Math.floor((Math.min(ctx, 65536) - out - 600) * 3.2);
+  return {chars, sys:Math.floor(chars * 0.7), out, msgs:120};
+}
+
 /* Audition: a fixed set of turns that shows how a model handles the job these games give it. Scored by code, not by eye. */
 function auditionScore(rows){
   const n = rows.length || 1, usable = rows.filter(r => r.line && r.line.length >= 2 && !r.fallback).length;

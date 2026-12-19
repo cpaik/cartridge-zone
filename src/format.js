@@ -1,6 +1,7 @@
 /*FORMAT-START*/
 /* Cart format v3: shared by the site and the community-shelf GitHub Action. Pure: no DOM. */
 const RUNTIME_IDS = ["pocket", "desk", "tower"];
+const GAME_RUNTIMES = [...RUNTIME_IDS, "studio"];   // uploaded games can also ask for a Studio model, which only the desktop app runs
 const okHex = s => /^#[0-9a-f]{6}$/i.test(s || "") ? s : null;
 const clampF = (v, a, b) => Math.max(a, Math.min(b, v));
 const uid = () => Math.random().toString(36).slice(2, 7);

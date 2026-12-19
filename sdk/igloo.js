@@ -41,8 +41,9 @@
     standalone: true,
     /* Point at a different address, or at a computer you've paired with: igloo.connect({base, token}). */
     connect(o = {}){ if (o.base) cfg.base = String(o.base).replace(/\/+$/, ""); if ("token" in o) cfg.token = o.token || ""; try { localStorage.setItem("igloo-sdk", JSON.stringify(cfg)); } catch {} return api; },
-    /* Is the desktop app there, and is a model running? -> {ready, model, runtime, level} */
-    async info(){ try { const h = await call("/igloo/hello"); return {ready: !!h.running && h.level !== "none", model: h.running, runtime: "local", provider: "desktop", level: h.level, name: h.name}; } catch (e) { return {ready: false, model: null, runtime: null, provider: "desktop", level: "none", error: e.message}; } },
+    /* Is the desktop app there, and is a model running? -> {ready, model, tier, context, level}
+       tier is "pocket", "desk", "tower" or "studio"; context is how many tokens the model reads at once (0 if unknown). */
+    async info(){ try { const h = await call("/igloo/hello"); return {ready: !!h.running && h.level !== "none", model: h.running, tier: h.tier || null, context: h.context || 0, runtime: "local", provider: "desktop", level: h.level, name: h.name}; } catch (e) { return {ready: false, model: null, runtime: null, provider: "desktop", level: "none", error: e.message}; } },
     /* messages in, the reply text out */
     async chat(messages, opts = {}){ const {signal, ...rest} = opts; const j = await call("/v1/chat/completions", {messages, ...rest}, signal); return j.choices[0].message.content; },
     /* messages in, an object out; pass a JSON schema and the model is held to it */
