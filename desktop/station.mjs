@@ -609,7 +609,7 @@ export async function createStation(opts = {}){
       }
       st.setup.phase = "model"; await need(pick);
       st.setup.phase = "switch"; await whenIdle(); await runModel(pick);
-      st.setup.phase = "done"; cfg.setup = {done: true, at: Date.now(), model: pick}; await saveCfg();
+      cfg.setup = {done: true, at: Date.now(), model: pick}; await saveCfg(); st.setup.phase = "done";   // said only once it is on disk
     })().catch(e => { st.setup.error = String(e?.message || e); st.setup.phase = "stopped"; }).finally(() => { st.setupP = null; });
   }
 
