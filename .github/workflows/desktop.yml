@@ -104,7 +104,15 @@ jobs:
           for v in CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID WIN_CSC_LINK WIN_CSC_KEY_PASSWORD; do
             if [ -z "${!v}" ]; then unset "$v"; fi
           done
-          npx electron-builder ${{ matrix.flag }} --publish never
+          EXTRA=()
+          if [ "$RUNNER_OS" = "macOS" ] && [ -z "${CSC_LINK:-}" ]; then
+            # No Developer ID certificate: sign the whole bundle ad hoc. Without any seal over the bundle,
+            # a Mac that downloaded the app in a browser calls it "damaged" instead of offering "Open Anyway".
+            export CSC_FOR_PULL_REQUEST=true
+            EXTRA=(-c.mac.identity=- -c.mac.hardenedRuntime=false)
+          fi
+          npx electron-builder ${{ matrix.flag }} --publish never "${EXTRA[@]}"
+          if [ "$RUNNER_OS" = "macOS" ]; then codesign --verify --deep --strict --verbose=2 dist/mac-arm64/*.app; fi
       - uses: actions/upload-artifact@v4
         with:
           name: cartridge-zone-${{ runner.os }}
