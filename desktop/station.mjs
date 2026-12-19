@@ -41,11 +41,13 @@ export {CATALOG_URL};
 export const DEFAULT_PORT = 7717;
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
+const LOCAL_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
+const same = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 const TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".json": "application/json; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp", ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8"};
 const sha = s => crypto.createHash("sha256").update(s).digest("hex");
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const clean = (s, n) => String(s ?? "").replace(/[\u0000-\u001f<>]/g, "").trim().slice(0, n);
-const ID = /^[a-z0-9][a-z0-9_.:-]{0,63}$/i;
+const ID = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
 
 export class HttpError extends Error {
   constructor(status, message, code){ super(message); this.status = status; this.code = code; }
@@ -58,10 +60,16 @@ export const lanAddresses = () => Object.entries(os.networkInterfaces()).flatMap
 
 /* Turn what a game sent into what the model server expects. Games written for the in-browser runtime send WebLLM's
    dialect (a JSON schema as a string, extra_body.enable_thinking); everything else speaks plain OpenAI. */
+const PASS = ["messages", "max_tokens", "max_completion_tokens", "temperature", "top_p", "top_k", "min_p", "presence_penalty", "frequency_penalty", "repeat_penalty", "seed", "stop", "stream", "response_format", "tools", "tool_choice"];
+const MAX_TOKENS = 4096;
 export function normalize(body, run){
   if (!body || typeof body !== "object" || !Array.isArray(body.messages) || !body.messages.length) throw new HttpError(400, "messages must be a non-empty array.");
-  const b = {...body}, extra = b.extra_body && typeof b.extra_body === "object" ? b.extra_body : {};
-  delete b.extra_body;
+  // Only the fields a game needs are passed on, with ceilings. Anything else a caller adds (file paths, other models,
+  // engine switches, many parallel answers) stops here.
+  const b = {}, extra = body.extra_body && typeof body.extra_body === "object" ? body.extra_body : {};
+  for (const k of PASS) if (body[k] !== undefined) b[k] = body[k];
+  for (const k of ["max_tokens", "max_completion_tokens"]) if (b[k] !== undefined) b[k] = Math.max(1, Math.min(MAX_TOKENS, Math.floor(+b[k]) || 1));
+  if (run.kind === "llama" && b.max_tokens === undefined && b.max_completion_tokens === undefined) b.max_tokens = MAX_TOKENS;
   b.model = run.model;
   const rf = b.response_format;
   if (rf?.type === "json_object" && rf.schema){
@@ -69,11 +77,11 @@ export function normalize(body, run){
     if (typeof schema === "string"){ try { schema = JSON.parse(schema); } catch { schema = null; } }
     b.response_format = schema ? {type: "json_schema", json_schema: {name: "reply", strict: true, schema}} : {type: "json_object"};
   }
-  if (b.stream) b.stream_options = {...b.stream_options, include_usage: true};
+  if (b.stream) b.stream_options = {include_usage: true};
   if (run.kind === "llama"){
     // Reasoning models think before every line unless told not to, and a game line doesn't need it.
     const think = extra.enable_thinking ?? (run.think ? false : undefined);
-    if (think !== undefined) b.chat_template_kwargs = {...b.chat_template_kwargs, enable_thinking: !!think};
+    if (think !== undefined) b.chat_template_kwargs = {enable_thinking: !!think};
   }
   return Object.assign(b, run.request || {});
 }
@@ -319,8 +327,12 @@ export async function createStation(opts = {}){
           const eng = await ensureEngine();
           const p = await freePort(), file = path.isAbsolute(inst.files[0]) ? inst.files[0] : path.join(modelDir(key), inst.files[0]);
           // No -ngl: llama.cpp puts as many layers on the GPU as fit and the rest on the CPU, which is what we want on any machine.
-          const args = ["-m", file, "--host", "127.0.0.1", "--port", String(p), "-c", String(m.ctx || 8192), "--jinja", "--no-webui", ...(m.think ? ["--reasoning", "off"] : []), ...(m.custom && Array.isArray(m.args) ? m.args : []), ...(opts.llamaArgs || [])];
-          child = spawn(eng.bin, args, {stdio: ["ignore", "pipe", "pipe"], env: engineEnv(eng.dir)});
+          const args = ["-m", file, "--host", "127.0.0.1", "--port", String(p), "-c", String(m.ctx || 8192), "--jinja", "--no-webui", "--cors-origins", "localhost", ...(m.think ? ["--reasoning", "off"] : []), ...(m.custom && Array.isArray(m.args) ? m.args : []), ...(opts.llamaArgs || [])];
+          // The engine listens on a loopback port of its own. Without a key any web page could find that port and use the
+          // engine directly, around pairing and everything else here. The key is new on every start and goes in the
+          // environment, not on the command line where other programs can read it.
+          const engineKey = crypto.randomBytes(24).toString("base64url");
+          child = spawn(eng.bin, args, {stdio: ["ignore", "pipe", "pipe"], env: {...engineEnv(eng.dir), LLAMA_API_KEY: engineKey}});
           let log = ""; const keep = d => { log = (log + d).slice(-3000); };
           child.stdout.on("data", keep); child.stderr.on("data", keep);
           const failed = new Promise((_, rej) => {
@@ -337,7 +349,7 @@ export async function createStation(opts = {}){
           })();
           failed.catch(() => {});
           await Promise.race([healthy, failed]);
-          const run = st.running = {key, name: m.name, kind: "llama", url: `http://127.0.0.1:${p}/v1`, model: key, child, think: !!m.think, request: m.request};
+          const run = st.running = {key, name: m.name, kind: "llama", url: `http://127.0.0.1:${p}/v1`, auth: engineKey, model: key, child, think: !!m.think, request: m.request};
           child.once("exit", code => { if (st.running === run){ st.running = null; st.error = `${m.name} stopped unexpectedly (exit ${code}).`; } });
         }
       }
@@ -643,7 +655,7 @@ export async function createStation(opts = {}){
     tunnel: {on: cfg.tunnel.on, running: st.tunnel.running, error: st.tunnel.error, fetch: st.tunnel.fetch, port: cfg.tunnel.port, url: TUNNEL_URL, phones: cfg.tunnel.peers.filter(p => p.device).length,
       host: cfg.tunnel.host, away: {on: cfg.tunnel.away, ...st.away}}});
   const ownHosts = () => new Set(["127.0.0.1", "localhost", "[::1]", ...lanAddresses(), os.hostname().toLowerCase(), os.hostname().toLowerCase().replace(/\.local$/, "") + ".local", ...(opts.hosts || [])]);
-  const sendJson = (res, code, o) => { if (res.headersSent){ res.end(); return; } const s = JSON.stringify(o); res.writeHead(code, {"content-type": "application/json; charset=utf-8", "cache-control": "no-store", "content-length": Buffer.byteLength(s)}); res.end(s); };
+  const sendJson = (res, code, o) => { if (res.headersSent){ res.end(); return; } const s = JSON.stringify(o); res.writeHead(code, {"content-type": "application/json; charset=utf-8", "cache-control": "no-store", "content-length": Buffer.byteLength(s), "x-content-type-options": "nosniff"}); res.end(s); };
   async function readJson(req, max = 4e6){
     const parts = []; let n = 0;
     for await (const c of req){ n += c.length; if (n > max) throw new HttpError(413, "That request is too large."); parts.push(c); }
@@ -659,11 +671,14 @@ export async function createStation(opts = {}){
   /* The page, with two changes for the app: its fonts come from this computer instead of Google's servers, and it
      starts out in the app's own look (body.app) instead of switching to it a moment after loading. */
   const fontsDir = opts.fonts || path.join(HERE, "fonts"), ownFonts = fs.existsSync(path.join(fontsDir, "fonts.css"));
-  async function sendPage(res){
+  const adminKey = crypto.randomBytes(24).toString("base64url");
+  const PAGE_HEADERS = {"content-security-policy": "frame-ancestors 'none'", "x-frame-options": "DENY", "referrer-policy": "no-referrer"};
+  async function sendPage(res, withKey, local){
     let html; try { html = await fsp.readFile(pageFile(), "utf8"); } catch { throw new HttpError(404, "Not found."); }
     if (ownFonts) html = html.replace(/<link rel="preconnect"[^>]*>/g, "").replace(/<link href="https:\/\/fonts\.googleapis\.com[^>]*>/, '<link href="/fonts/fonts.css" rel="stylesheet">');
+    if (withKey) html = html.replace("<head>", `<head>\n<meta name="igloo-admin" content="${adminKey}">`);
     const data = Buffer.from(html.replace("<body>", '<body class="app">'));
-    res.writeHead(200, {"content-type": TYPES[".html"], "cache-control": "no-store", "content-length": data.length, "x-content-type-options": "nosniff"});
+    res.writeHead(200, {"content-type": TYPES[".html"], "cache-control": "no-store", "content-length": data.length, "x-content-type-options": "nosniff", ...PAGE_HEADERS, ...(local ? {"cross-origin-opener-policy": "same-origin"} : {})});   // browsers only honour that last one on this computer's own address
     res.end(data);
   }
   async function sendFile(res, file, headers = {}){
@@ -691,7 +706,14 @@ export async function createStation(opts = {}){
 
     const site = req.headers["sec-fetch-site"], token = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization || "")?.[1];
     const device = token ? cfg.devices.find(d => d.hash === sha(token)) : null;
-    const level = loop && (!origin || own) && (!site || site === "same-origin" || site === "none") ? "admin" : device ? "play" : loop && localDev ? "play" : "none";
+    /* Who is asking.
+       admin: the app's own page on this computer. It proves it with the key that was written into the page when the
+              player opened it here (see below); being on this computer is not enough, or any page or program that can
+              make a local request would be admin.
+       play:  a paired device, a page on this computer's localhost, or a local program (a game engine calling /ask).
+       none:  everyone else. */
+    const here = loop && (!origin || own) && (!site || site === "same-origin" || site === "none"), key = req.headers["x-igloo-admin"];
+    const level = here && typeof key === "string" && same(key, adminKey) ? "admin" : device ? "play" : here || (loop && localDev) ? "play" : "none";
     if (device && Date.now() - device.last > 60000){ device.last = Date.now(); saveCfg(); }
     const need = l => {
       if (l === "admin" && level !== "admin") throw new HttpError(403, "Only Igloo on the computer itself can do that.", "admin_only");
@@ -701,7 +723,10 @@ export async function createStation(opts = {}){
 
     /* the page and its files */
     if (method === "GET" || method === "HEAD"){
-      if (p === "/" || p === "/index.html" || p === "/dev.html") return sendPage(res);
+      /* The page gets the admin key only when the player themselves opened it on this computer: the address typed, a
+         bookmark, the app's own window, a reload from the toolbar (the browser marks all of these "none"). A page
+         opened or reloaded by another site or by a script gets no key and can play but not manage. */
+      if (p === "/" || p === "/index.html" || p === "/dev.html") return sendPage(res, loop && LOCAL_HOSTS.has(host) && site === "none" && (req.headers["sec-fetch-dest"] || "document") === "document", loop && LOCAL_HOSTS.has(host));
       const font = /^\/fonts\/([\w-]+\.(?:woff2|css|txt))$/.exec(p);
       if (font) return sendFile(res, path.join(fontsDir, font[1]), {"cache-control": "max-age=86400"});
       if (p === "/sdk/igloo.js") return sendFile(res, path.join(root, "sdk", "igloo.js"), allowed ? {} : {"access-control-allow-origin": "*"});
@@ -809,7 +834,7 @@ export async function createStation(opts = {}){
   for (const t of timers) t.unref?.();
 
   return {
-    port, url: `http://127.0.0.1:${port}`, home, cfg, state: st, status, listModels, runModel, stopModel, install, pairStart, setLan, setTunnel, lanUrls, setupStart, setupInfo, refreshCatalog, ensureEngine,
+    port, url: `http://127.0.0.1:${port}`, adminKey, home, cfg, state: st, status, listModels, runModel, stopModel, install, pairStart, setLan, setTunnel, lanUrls, setupStart, setupInfo, refreshCatalog, ensureEngine,
     async close(){
       for (const t of timers) clearInterval(t);
       for (const a of Object.values(st.aborts)) a.abort();

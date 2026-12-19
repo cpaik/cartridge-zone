@@ -2,7 +2,7 @@
    The window is a browser pointed at the station's own page; everything the app does lives in station.mjs, so the same
    thing runs headless with `node station.mjs`. Closing the window leaves the app in the tray, because a paired phone may
    still be playing through it. Started at login (--hidden) it opens no window at all. */
-const {app, BrowserWindow, Tray, Menu, shell, nativeImage} = require("electron");
+const {app, BrowserWindow, Tray, Menu, shell, nativeImage, dialog} = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -87,10 +87,25 @@ function show(hash){
     webPreferences: {contextIsolation: true, nodeIntegration: false, sandbox: true}});
   win.once("ready-to-show", () => win.show());
   win.loadURL(station.url + "/" + (hash || "#portal"));
-  // Links that leave the app (a model's page, a GitHub issue) open in the real browser, never inside this window.
-  const outside = url => !url.startsWith(station.url);
-  win.webContents.setWindowOpenHandler(({url}) => { if (outside(url)) shell.openExternal(url); return {action: "deny"}; });
-  win.webContents.on("will-navigate", (e, url) => { if (outside(url)){ e.preventDefault(); shell.openExternal(url); } });
+  /* This window shows one thing: the station's page. Nothing else loads in it, and it opens no windows of its own.
+     Links that leave the app (a model's page, a GitHub issue) go to the real browser, and only https ones: handing any
+     other kind of address (file:, smb:, another program's own scheme) to the system could run something. */
+  const home = new URL(station.url).origin;
+  const inside = url => { try { return new URL(url).origin === home; } catch { return false; } };
+  const openOutside = url => { try { if (new URL(url).protocol === "https:") shell.openExternal(url); } catch {} };
+  win.webContents.setWindowOpenHandler(({url}) => { if (!inside(url)) openOutside(url); return {action: "deny"}; });
+  win.webContents.on("will-navigate", (e, url) => { if (!inside(url)){ e.preventDefault(); openOutside(url); } });
+  // A game's frame is built from text and stays what it was built as: it may never become some other page.
+  win.webContents.on("will-frame-navigate", e => { if (!e.isMainFrame && !/^about:(srcdoc|blank)$/.test(e.url)) e.preventDefault(); });
+  win.webContents.on("will-attach-webview", e => e.preventDefault());
+  /* Permissions: the page copies text to the clipboard, and a game may go full screen or capture the pointer. Nothing in
+     here gets the camera, the microphone, the location, notifications, or a USB, serial, HID or Bluetooth device. */
+  const ses = win.webContents.session, PAGE_MAY = new Set(["clipboard-sanitized-write"]), ANY_MAY = new Set(["fullscreen", "pointerLock"]);
+  const may = (permission, url, mainFrame) => ANY_MAY.has(permission) || (PAGE_MAY.has(permission) && mainFrame !== false && inside(url || ""));
+  ses.setPermissionRequestHandler((wc, permission, cb, d) => cb(may(permission, d?.requestingUrl, d?.isMainFrame)));
+  ses.setPermissionCheckHandler((wc, permission, origin, d) => may(permission, d?.requestingUrl || origin, d?.isMainFrame));
+  ses.setDevicePermissionHandler(() => false);
+  try { win.webContents.setWebRTCIPHandlingPolicy("disable_non_proxied_udp"); } catch {}   // no peer connections straight out to the network
   win.on("close", e => { if (!quitting && tray){ e.preventDefault(); win.hide(); } });
   win.on("closed", () => { win = null; });
 }
@@ -118,8 +133,11 @@ app.whenReady().then(async () => {
     tunnelDirs: [app.isPackaged ? path.join(process.resourcesPath, "tunnel") : path.join(__dirname, "vendor", "tunnel", `${MAC ? "mac" : WIN ? "win" : process.platform}-${process.arch}`)]};
   try { station = await createStation(opts); }
   catch (e) {
-    // The usual cause: another copy, or `node station.mjs`, already holds the port. Use that one rather than fail.
+    // The usual cause: `node station.mjs` already holds the port. Use that one, but only if it really is a station:
+    // this window must never show whatever other program happens to be listening there.
     if (e.code !== "EADDRINUSE") throw e;
+    let theirs = null; try { theirs = await (await fetch("http://127.0.0.1:7717/igloo/hello", {signal: AbortSignal.timeout(3000)})).json(); } catch {}
+    if (theirs?.app !== "igloo-station"){ dialog.showErrorBox("Igloo can't start", "Another program is using port 7717 on this computer. Close it and open Igloo again."); quitting = true; app.quit(); return; }
     station = {url: "http://127.0.0.1:7717", close: async () => {}, status: () => ({}), cfg: {}};
   }
   try {

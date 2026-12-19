@@ -62,8 +62,9 @@ const bin = path.join(home, process.platform === "win32" ? "llama.cmd" : "llama.
 await fsp.writeFile(bin, process.platform === "win32" ? `@"${process.execPath}" "${wrapper}" %*\r\n` : `#!/bin/sh\nexec "${process.execPath}" "${wrapper}" "$@"\n`, {mode: 0o755});
 const station = await createStation({home, hf, port: 0, llamaBin: bin, startTimeout: 8000});
 const base = station.url;
-const call = async (p, {method = "GET", body, headers = {}, raw} = {}) => {
-  const r = await fetch(base + p, {method, headers: {...(body ? {"content-type": "application/json"} : {}), ...headers}, body: body ? JSON.stringify(body) : undefined});
+/* `call` is the app's own page: it carries the admin key the station writes into that page. `admin: false` is anything else on this computer. */
+const call = async (p, {method = "GET", body, headers = {}, raw, admin = true} = {}) => {
+  const r = await fetch(base + p, {method, headers: {...(body ? {"content-type": "application/json"} : {}), ...(admin ? {"x-igloo-admin": station.adminKey} : {}), ...headers}, body: body ? JSON.stringify(body) : undefined});
   if (raw) return r;
   return {status: r.status, headers: r.headers, json: await r.json().catch(() => null)};
 };
@@ -75,6 +76,8 @@ test("pure: request normalising", () => {
   assert.equal(b.model, "m"); assert.ok(!("extra_body" in b)); assert.equal(b.response_format.type, "json_schema"); assert.equal(b.response_format.json_schema.schema.properties.a.type, "string");
   assert.deepEqual(b.chat_template_kwargs, {enable_thinking: false}); assert.equal(b.stream_options.include_usage, true);
   assert.equal(normalize({messages: [{role: "user", content: "x"}]}, {kind: "llama", model: "m"}).chat_template_kwargs, undefined, "a model that doesn't reason gets no thinking switch");
+  assert.deepEqual(Object.keys(normalize({messages: [{role: "user", content: "x"}], n: 9, model: "other", lora: [], slot_id: 1, max_tokens: 1e9}, {kind: "server", model: "m"})).sort(), ["max_tokens", "messages", "model"], "only what a game needs is passed on");
+  assert.equal(normalize({messages: [{role: "user", content: "x"}]}, {kind: "server", model: "m"}).max_tokens, undefined, "someone else's server is not given a limit it may not understand");
   assert.equal(normalize({messages: [{role: "user", content: "x"}]}, {kind: "server", model: "m", think: true}).chat_template_kwargs, undefined, "someone else's server gets plain OpenAI");
   assert.deepEqual(normalize({messages: [{role: "user", content: "x"}], response_format: {type: "json_object"}}, run).response_format, {type: "json_object"});
   assert.throws(() => normalize({messages: []}, run), /messages/); assert.throws(() => normalize(null, run), /messages/);
@@ -103,6 +106,31 @@ test("this computer's own page is admin; a stranger is nobody", async () => {
   const rebind = await new Promise(res => http.get({host: "127.0.0.1", port: station.port, path: "/igloo/hello", headers: {host: "evil.example"}}, r => { r.resume(); res(r.statusCode); }));
   assert.equal(rebind, 421, "DNS rebinding: wrong host name");
   const pre = await fetch(base + "/v1/chat/completions", {method: "OPTIONS", headers: {origin: "https://evil.example", "access-control-request-method": "POST"}}); assert.equal(pre.status, 403);
+});
+test("being on this computer is not enough to be admin: it takes the key the app writes into its own page", async () => {
+  // anything on this computer without the key (another page, a script, a program) can play, and nothing more
+  assert.equal((await call("/igloo/hello", {admin: false})).json.level, "play");
+  assert.equal((await call("/igloo/hello", {admin: false, headers: {origin: base}})).json.level, "play", "even from the page's own address");
+  assert.equal((await call("/igloo/hello", {headers: {"x-igloo-admin": "x".repeat(station.adminKey.length)}})).json.level, "play", "a wrong key");
+  for (const [p, o] of [["/igloo/pair/start", {method: "POST"}], ["/igloo/tunnel", {method: "POST", body: {on: true}}], ["/igloo/server", {method: "POST", body: {url: "http://evil.example/v1"}}], ["/igloo/models", {method: "POST", body: {repo: "evil/model"}}], ["/igloo/lan", {method: "POST", body: {on: true}}], ["/igloo/setup", {}], ["/igloo/devices", {}]]){
+    const r = await call(p, {...o, admin: false}); assert.equal(r.status, 403, p); assert.equal(r.json.error.code, "admin_only", p);
+  }
+  assert.equal((await call("/igloo/hello", {headers: {"sec-fetch-site": "cross-site"}})).json.level, "none", "the key does not help a request another site caused");
+  assert.equal((await call("/igloo/status", {headers: {origin: "https://evil.example"}})).status, 403);
+  const pre = await fetch(base + "/igloo/pair/start", {method: "OPTIONS", headers: {origin: "http://localhost:3000", "access-control-request-method": "POST", "access-control-request-headers": "x-igloo-admin"}});
+  assert.doesNotMatch(pre.headers.get("access-control-allow-headers") || "", /igloo-admin/i, "no other origin is ever allowed to send the key");
+
+  // the page carries the key only when the player opened it here themselves
+  const page = async (headers, host) => { const r = await new Promise((res, rej) => http.get({host: "127.0.0.1", port: station.port, path: "/", headers: {...(host ? {host} : {}), ...headers}}, res).on("error", rej)); let t = ""; for await (const c of r) t += c; return {status: r.statusCode, headers: r.headers, text: t, key: /<meta name="igloo-admin" content="([^"]+)">/.exec(t)?.[1] || ""}; };
+  const mine = await page({"sec-fetch-site": "none", "sec-fetch-dest": "document"}); assert.equal(mine.key, station.adminKey, "typed address, bookmark, the app's window, toolbar reload");
+  assert.equal((await page({"sec-fetch-site": "none"}, `localhost:${station.port}`)).key, station.adminKey);
+  assert.equal((await page({"sec-fetch-site": "cross-site", "sec-fetch-dest": "document"})).key, "", "a link or popup from another site");
+  assert.equal((await page({"sec-fetch-site": "same-origin", "sec-fetch-dest": "document"})).key, "", "a reload done by script");
+  assert.equal((await page({"sec-fetch-site": "none", "sec-fetch-dest": "iframe"})).key, "", "inside someone's frame");
+  assert.equal((await page({})).key, "", "a program fetching the page");
+  // and it can't be framed, keeps no link to whoever opened it, and gives games no way to become another page
+  assert.match(mine.headers["content-security-policy"], /frame-ancestors 'none'/); assert.equal(mine.headers["x-frame-options"], "DENY"); assert.equal(mine.headers["cross-origin-opener-policy"], "same-origin");
+  assert.match(mine.text, /<meta http-equiv="Content-Security-Policy" content="frame-src 'none'; object-src 'none'; base-uri 'self'">/);
 });
 test("the hosted site may talk, but only after pairing", async () => {
   const o = {origin: "https://cpaik.github.io"};
@@ -165,7 +193,13 @@ test("run: starts llama-server, waits for it, and proxies chat", async () => {
   const models = await call("/v1/models"); assert.deepEqual(models.json.data.map(m => [m.id, m.ready]), [["tiny", true]]);
   const r = await call("/v1/chat/completions", {method: "POST", body: {model: "whatever", messages: [{role: "user", content: "hi"}], extra_body: {enable_thinking: false}}});
   assert.equal(r.json.choices[0].message.content, "Spoken by the fake llama server.");
-  assert.deepEqual(r.json.echo, {model: "tiny", kwargs: {enable_thinking: false}, format: null, extra_body: false});
+  assert.deepEqual(r.json.echo, {model: "tiny", kwargs: {enable_thinking: false}, format: null, extra_body: false, keys: ["chat_template_kwargs", "max_tokens", "messages", "model", "stream"], max_tokens: 4096, cors: "localhost", keyed: true, keyOnArgv: false});
+  // a game can't pass the engine anything but a chat: no extra switches, no runaway lengths, no pile of parallel answers
+  const greedy = await call("/v1/chat/completions", {method: "POST", body: {messages: [{role: "user", content: "hi"}], max_tokens: 9e9, n: 64, slot_id: 3, cache_prompt: false, lora: [{id: 0, scale: 1}], id_slot: 1, response_fields: ["__proto__"], chat_template_kwargs: {x: 1}, stream_options: {x: 1}, temperature: 0.5}});
+  assert.deepEqual(greedy.json.echo.keys, ["chat_template_kwargs", "max_tokens", "messages", "model", "stream", "temperature"]); assert.deepEqual(greedy.json.echo.kwargs, {enable_thinking: false}, "the station's own switch, not the caller's"); assert.equal(greedy.json.echo.max_tokens, 4096);
+  // and the engine's own port answers nobody but this app
+  const direct = await fetch(station.state.running.url + "/chat/completions", {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify({messages: [{role: "user", content: "hi"}]})});
+  assert.equal(direct.status, 401, "the engine has a key that only the station knows");
   assert.equal(r.json.usage.extra.decode_tokens_per_s, 33);
   const js = await call("/v1/chat/completions", {method: "POST", body: {messages: [{role: "user", content: "rate"}], response_format: {type: "json_object", schema: JSON.stringify({type: "object", properties: {rating: {type: "string", enum: ["good", "bad"]}}})}}});
   assert.deepEqual(JSON.parse(js.json.choices[0].message.content), {rating: "good"}); assert.equal(js.json.echo.format, "json_schema");
@@ -227,7 +261,7 @@ test("an existing server (Ollama, LM Studio) can be the backend", async () => {
   assert.equal((await call("/igloo/status")).json.running, null, "dropping the server stops using its model");
 });
 test("library: carts and games are kept on disk", async () => {
-  assert.equal((await call("/igloo/library", {method: "POST", body: {id: "../evil", kind: "cart", cart: {}}})).status, 400);
+  for (const id of ["../evil", "a.b", "con:stream", "x/y"]) assert.equal((await call("/igloo/library", {method: "POST", body: {id, kind: "cart", cart: {}}})).status, 400, id);
   await call("/igloo/library", {method: "POST", body: {id: "my-cart", kind: "cart", title: "My cart", cart: {v: 3, title: "My cart"}}});
   await call("/igloo/library", {method: "POST", body: {id: "my-game", kind: "game", title: "My game", html: "<h1>hi</h1>"}});
   const list = (await call("/igloo/library")).json.items; assert.deepEqual(list.map(i => i.id).sort(), ["my-cart", "my-game"]); assert.ok(!("html" in list[0]));
@@ -305,7 +339,7 @@ const relServer = http.createServer((req, res) => {
 });
 await new Promise(r => relServer.listen(0, "127.0.0.1", r));
 const rel = `http://127.0.0.1:${relServer.address().port}`;
-const client = S => async (p, o = {}) => (await fetch(S.url + p, {method: o.method || (o.body ? "POST" : "GET"), headers: {...(o.body ? {"content-type": "application/json"} : {}), ...o.headers}, body: o.body ? JSON.stringify(o.body) : undefined})).json();
+const client = S => async (p, o = {}) => (await fetch(S.url + p, {method: o.method || (o.body ? "POST" : "GET"), headers: {...(o.body ? {"content-type": "application/json"} : {}), "x-igloo-admin": S.adminKey, ...o.headers}, body: o.body ? JSON.stringify(o.body) : undefined})).json();
 const RIG = {platform: "win32", arch: "x64", ramGb: 32, cpu: "Ryzen 7", cores: 8, asked: true, gpus: [{id: "Vulkan0", name: "NVIDIA GeForce RTX 4070", mb: 12282, freeMb: 11000}]};
 
 test("pure: the QR code for a pairing link", () => {
@@ -327,6 +361,7 @@ test("pure: reading the engine's device list, and choosing a model for a compute
   const both = parseDevices(out);
   assert.deepEqual(both, [{id: "Vulkan0", name: "NVIDIA GeForce RTX 4070", mb: 12282, freeMb: 11000}, {id: "Vulkan1", name: "Intel(R) UHD Graphics 770", mb: 16000, freeMb: 15000}]);
   assert.deepEqual(parseDevices("Available devices:\n"), []);
+  assert.deepEqual(parseDevices("Available devices:\n  MTL0: Apple M5 Ultra (458752 MiB, 458751 MiB free)\n  BLAS: Accelerate (0 MiB, 0 MiB free)\n"), [{id: "MTL0", name: "Apple M5 Ultra", mb: 458752, freeMb: 458751}], "as a real Mac reports it: the maths library is not a GPU");
   const pc = (gpus, ramGb) => ({platform: "win32", arch: "x64", ramGb, cpu: "Ryzen 7", cores: 8, gpus}), mac = ramGb => ({platform: "darwin", arch: "arm64", ramGb, cpu: "Apple M3", cores: 8, gpus: []});
   const rec = hw => recommend(hw, CATALOG, TIER_ORDER), tier = k => CATALOG.find(m => m.key === k).tier, pocket = CATALOG.find(m => m.tier === "pocket").key;
   const gaming = rec(pc(both, 32));

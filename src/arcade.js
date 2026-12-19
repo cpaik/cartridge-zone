@@ -7,6 +7,9 @@ const gameUsesCdn = html => CDN_RE.test(String(html || ""));
 
 /* Runs inside the game's frame. Answers fetch() calls to the OpenAI API path from the player's in-browser model. */
 const SHIM = `(() => {
+  // No peer connections from a game: they are a way out to the network that the frame's policy does not cover. (Best effort;
+  // a browser gives a page no switch that turns WebRTC off for good.)
+  for (const k of ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel", "WebTransport"]) try { Object.defineProperty(window, k, {value:undefined, writable:false, configurable:false}); } catch (e) {}
   const BASE = [/^https?:\\/\\/api\\.openai\\.com\\/v1\\//, /^https?:\\/\\/(igloo|cartridge)\\.local\\/v1\\//, /^\\/?v1\\//];
   const pending = new Map(); let n = 0;
   addEventListener("message", e => { if (e.source !== parent) return; const m = e.data; if (!m || m.cz !== 1 || !pending.has(m.id)) return; pending.get(m.id)(m); });
@@ -81,22 +84,14 @@ const SHIM = `(() => {
   for (const name of ["igloo", "cartridge"]) Object.defineProperty(window, name, {value:frozen, writable:false, configurable:false});   // "cartridge" is the older name; carts already published use it
 })();`;
 
-/* Inject CSP + SHIM before any script or comment can execute or confuse tag matching. */
+/* The game's policy and the shim go first in the document, in a <head> of our own, whatever the game's markup looks like.
+   (Looking for the game's own <head> to put them in is how a "<header>" once got the policy placed where browsers ignore it.)
+   The parser folds the game's own <html>/<head> tags into ours. */
 function gameDoc(html, opts = {}){
   const raw = String(html || "");
   const csp = (opts.strict ?? !gameUsesCdn(raw)) ? GAME_CSP_STRICT : GAME_CSP_CDN;
   const head = `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><script>${SHIM}<\/script>`;
-  // Strip any leading DOCTYPE so we always place CSP + SHIM first in the document stream
-  const cleaned = raw.replace(/^\s*<!doctype[^>]*>/i, "");
-  // If <head> appears before any <script> and outside comments, insert inside <head>; otherwise prepend directly
-  const noComments = cleaned.replace(/<!--[\s\S]*?-->/g, m => " ".repeat(m.length));
-  const headM = /<head[^>]*>/i.exec(noComments);
-  const scriptM = /<script\b/i.exec(noComments);
-  if (headM && (!scriptM || headM.index < scriptM.index)){
-    const at = headM.index + headM[0].length;
-    return "<!DOCTYPE html>" + cleaned.slice(0, at) + head + cleaned.slice(at);
-  }
-  return "<!DOCTYPE html><head>" + head + "</head>" + cleaned;
+  return "<!DOCTYPE html><html><head>" + head + "</head>" + raw.replace(/^\s*<!doctype[^>]*>/i, "");
 }
 
 /* ---------- storage: uploads live in this browser (IndexedDB) ---------- */
@@ -277,7 +272,7 @@ async function playGame(g){
   $("#gActs").innerHTML = (g.shared ? `<button type="button" class="ok sm" data-savegame>Save to your games</button>` : "") + `<button type="button" class="ghost sm" data-sharegame>Copy play link</button>`;
   $("#gTitle").textContent = g.title; $("#gKick").textContent = `Uploaded game${g.author ? " · by " + g.author : ""}`;
   $("#gInfo").textContent = g.blurb || "";
-  if (g.community && g.issue) $("#gKick").innerHTML = `Community game · by ${esc(g.author)} · <a href="${REPO_URL}/issues/${g.issue}" target="_blank" rel="noopener">submission</a>`;
+  if (g.community && g.issue) $("#gKick").innerHTML = `Community game · by ${esc(g.author)} · <a href="${REPO_URL}/issues/${+g.issue || 0}" target="_blank" rel="noopener">submission</a>`;
   const badge = $("#gNetBadge");
   if (badge) badge.innerHTML = usesCdn ? `<span class="dot" style="background:var(--acc2)"></span>Sandboxed · CDN scripts` : `<span class="dot y"></span>Strict offline · no network`;
   const holder = $("#gFrameWrap"); holder.querySelector("iframe")?.remove();

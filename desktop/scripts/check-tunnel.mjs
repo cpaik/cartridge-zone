@@ -20,7 +20,7 @@ if (!bin){ console.error(`No WireGuard helper in ${dir}. Run: npm run engine`); 
 const sleep = ms => new Promise(r => setTimeout(r, ms)), free = () => new Promise(r => { const x = net.createServer().listen(0, "127.0.0.1", () => { const p = x.address().port; x.close(() => r(p)); }); });
 const home = await fsp.mkdtemp(path.join(os.tmpdir(), "igloo-wg-"));
 const S = await createStation({home, port: 0, mock: true, tunnelBin: bin, mockDelay: 1});
-const admin = async (p, body) => (await fetch(S.url + p, body ? {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify(body)} : {})).json();
+const admin = async (p, body) => (await fetch(S.url + p, {headers: {"x-igloo-admin": S.adminKey, ...(body ? {"content-type": "application/json"} : {})}, ...(body ? {method: "POST", body: JSON.stringify(body)} : {})})).json();
 let phone = null, failed = false;
 const check = (name, ok, detail = "") => { console.log(`${ok ? "ok  " : "FAIL"} ${name}${detail ? "  " + detail : ""}`); if (!ok) failed = true; };
 try {
@@ -48,7 +48,7 @@ try {
   check("a line comes back through the tunnel", ask.status === 200 && !!ask.json.text, JSON.stringify(ask.json?.text || ""));
   const big = await req("/v1/chat/completions", {method: "POST", headers: auth, body: {messages: [{role: "user", content: "x".repeat(200000)}]}});
   check("a 200 KB request (many packets) survives", big.status === 200 && !!big.json.choices);
-  await fetch(S.url + "/igloo/devices/" + (await admin("/igloo/devices")).devices[0].id, {method: "DELETE"});
+  await fetch(S.url + "/igloo/devices/" + (await admin("/igloo/devices")).devices[0].id, {method: "DELETE", headers: {"x-igloo-admin": S.adminKey}});
   let after; try { after = (await req("/igloo/hello", {headers: auth})).status; } catch { after = 0; }
   check("a removed phone can no longer get through", after !== 200, after ? `(status ${after})` : "(no route)");
 } catch (e) { console.error(e.message); failed = true; }

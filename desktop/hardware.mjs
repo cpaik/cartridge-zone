@@ -8,7 +8,7 @@ export function parseDevices(text){
   const out = [];
   for (const line of String(text || "").split(/\r?\n/)){
     const m = /^\s+(\S+):\s+(.*)\s+\((\d+) MiB, (\d+) MiB free\)\s*$/.exec(line);
-    if (m) out.push({id: m[1], name: m[2].trim().slice(0, 80), mb: +m[3], freeMb: +m[4]});
+    if (m && +m[3] > 0) out.push({id: m[1], name: m[2].trim().slice(0, 80), mb: +m[3], freeMb: +m[4]});   // a backend with no memory of its own (BLAS: Accelerate) is not a GPU
   }
   return out;
 }

@@ -401,7 +401,7 @@ function newGame(c, resuming){
     if (c.opening){ addMsg("npc", c.opening); G.history.push({role:"assistant", content:c.opening}); sayLine(c.opening, c); }
   }
   $("#pPic").innerHTML = portraitSVG(c, "neutral"); $("#pKick").textContent = `${c.daily ? "Daily challenge · " : ""}${genreName(c.genre)} · ${c.character}`; $("#pTitle").textContent = c.title;
-  $("#cartInfo").innerHTML = `${kb(cartSize(c))} cartridge · ${c.engine === "social" ? "conversation rules" : c.engine === "dice" ? "d20 rules" : "haggling rules"}${c.community ? ` · by ${esc(c.author)}${c.issue ? ` (<a href="${REPO_URL}/issues/${c.issue}" target="_blank" rel="noopener">submission</a>)` : ""}` : ""}${USER_CARTS.some(x => x.id === c.id) ? ` · <a href="#edit-${esc(c.id)}">edit this cart</a>` : ` · <a href="#fork-${esc(c.id)}">remix this cart</a>`} · <a href="#" data-sharecart>copy a play link</a>. The rules decide every number; the model only voices ${esc(c.character)}.<br>Built for ${RT[c.runtime]?.name || "Pocket"}. Adapter: none, prompt only.`;
+  $("#cartInfo").innerHTML = `${kb(cartSize(c))} cartridge · ${c.engine === "social" ? "conversation rules" : c.engine === "dice" ? "d20 rules" : "haggling rules"}${c.community ? ` · by ${esc(c.author)}${c.issue ? ` (<a href="${REPO_URL}/issues/${+c.issue || 0}" target="_blank" rel="noopener">submission</a>)` : ""}` : ""}${USER_CARTS.some(x => x.id === c.id) ? ` · <a href="#edit-${esc(c.id)}">edit this cart</a>` : ` · <a href="#fork-${esc(c.id)}">remix this cart</a>`} · <a href="#" data-sharecart>copy a play link</a>. The rules decide every number; the model only voices ${esc(c.character)}.<br>Built for ${RT[c.runtime]?.name || "Pocket"}. Adapter: none, prompt only.`;
   renderSugg(); renderMeters(); renderGate(); renderShareBar(c); renderHelp(); renderNotes(); renderRtWarn();
 }
 function setPortrait(mood){
@@ -456,10 +456,10 @@ function renderMeters(){
   $("#meters").innerHTML = c.stats.map(s => {
     const v = G.stats[s.key], pct = clamp((v - s.min) / ((s.max - s.min)||1) * 100, 0, 100);
     const goal = [s.win!=null && `win at ${s.win}`, s.winBelow!=null && `win at ${s.winBelow} or less`, s.loseBelow!=null && s.loseBelow>0 && `lose at ${s.loseBelow}`, s.loseAbove!=null && `lose at ${s.loseAbove}`].filter(Boolean).join(" · ");
-    const extra = c.engine === "barter" && s.key === "PRICE" ? `your budget: ${c.budget} ${c.barter.cur}` : c.engine === "social" && s === c.stats[0] ? `mood: ${moodOf(c, v)}` : "";
+    const extra = c.engine === "barter" && s.key === "PRICE" ? `your budget: ${+c.budget} ${esc(c.barter.cur)}` : c.engine === "social" && s === c.stats[0] ? `mood: ${esc(moodOf(c, v))}` : "";
     const scale = s.mode === "set" || s.max <= 20 ? `${v}` : `${v}/${s.max}`;
     return `<div class="meter"><div class="l"><span>${esc(s.label)}</span><b>${scale}</b></div><div class="mb"><i style="width:${s.mode==="set"?clamp(v/c.stats[0].start*100,0,100):pct}%;background:${hex(s.color)||"var(--acc)"}"></i></div>${goal||extra?`<div class="goal">${[goal, extra].filter(Boolean).join(" · ")}</div>`:""}</div>`;
-  }).join("") + (c.sheet ? `<div class="small">Your sheet: ${Object.entries(c.sheet).map(([k,v])=>`${k} +${v}`).join(" · ")}</div>` : "");
+  }).join("") + (c.sheet ? `<div class="small">Your sheet: ${Object.entries(c.sheet).map(([k,v])=>`${esc(k)} +${+v}`).join(" · ")}</div>` : "");
 }
 function addMsg(kind, text, who, record = true){
   const d = document.createElement("div"); d.className = "msg " + kind;

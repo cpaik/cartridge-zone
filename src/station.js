@@ -15,16 +15,20 @@ const dlText = d => d.total ? `${fmtGb(d.done)} of ${fmtGb(d.total)}${d.rate ? `
 const dlBar = d => `<div class="dl"><div class="dlb"><i style="width:${stPct(d)}%"></i></div><span>${dlText(d)}</span></div>`;
 const tierPill = t => `<span class="tier t-${esc(t)}">${esc(ST.tiers[t]?.name || t)}</span>`;
 
+/* The desktop app writes a key into the page when the player opens it on the computer itself (never when another site or a
+   script opened it). Sending it back is what makes this page the app's own page; it is taken out of the document at once. */
+const ADMIN_KEY = (() => { const m = document.querySelector('meta[name="igloo-admin"]'), k = m?.content || ""; m?.remove(); return k; })();
+const stAuth = () => ({...(DB.station.token ? {Authorization:"Bearer " + DB.station.token} : {}), ...(ADMIN_KEY && ST.base === location.origin ? {"X-Igloo-Admin":ADMIN_KEY} : {})});
 async function stFetch(path, o = {}){
   let r;
-  try { r = await fetch(ST.base + path, {method:o.method || (o.body ? "POST" : "GET"), headers:{...(o.body ? {"Content-Type":"application/json"} : {}), ...(DB.station.token ? {Authorization:"Bearer " + DB.station.token} : {})}, body:o.body ? JSON.stringify(o.body) : undefined, signal:o.signal}); }
+  try { r = await fetch(ST.base + path, {method:o.method || (o.body ? "POST" : "GET"), headers:{...(o.body ? {"Content-Type":"application/json"} : {}), ...stAuth()}, body:o.body ? JSON.stringify(o.body) : undefined, signal:o.signal}); }
   catch (e) { throw Object.assign(new Error(`Can't reach ${ST.name || "the desktop app"}. Is Igloo still open on that computer?`), {code:"offline"}); }
   const j = await r.json().catch(() => ({}));
   if (!r.ok){ if (r.status === 401){ ST.level = "none"; } throw Object.assign(new Error(j.error?.message || `The desktop app answered ${r.status}.`), {status:r.status, code:j.error?.code}); }
   return j;
 }
 async function stationHello(base){
-  const r = await fetch(base + "/igloo/hello", {headers:DB.station.token ? {Authorization:"Bearer " + DB.station.token} : {}, signal:AbortSignal.timeout(2500)});
+  const r = await fetch(base + "/igloo/hello", {headers:{...(DB.station.token ? {Authorization:"Bearer " + DB.station.token} : {}), ...(ADMIN_KEY && base === location.origin ? {"X-Igloo-Admin":ADMIN_KEY} : {})}, signal:AbortSignal.timeout(2500)});
   const h = await r.json(); if (h.app !== "igloo-station") throw new Error("not a station");
   ST.on = true; ST.base = base; ST.level = h.level; ST.name = h.name || "your computer";
   if (!DB.station.seen || DB.station.base !== base){ DB.station.seen = 1; DB.station.base = base; DB.rt = "local"; save(); }

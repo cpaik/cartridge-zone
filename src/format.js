@@ -27,7 +27,9 @@ function sanitizeV3(o){
   if (!o || typeof o !== "object") throw new Error("That isn't a cartridge.");
   if (!(o.v >= 3)) o = upgradeOld(o);
   if (!o.title || !(o.persona || o.character)) throw new Error("A cartridge needs at least a title and a character.");
-  const s = (v, n = 2000) => String(v ?? "").slice(0, n);
+  // A cart is text and numbers. Angle brackets are swapped for look-alikes on the way in, so no field can ever carry markup
+  // into the page, whatever a later template forgets to escape.
+  const s = (v, n = 2000) => String(v ?? "").replace(/</g, "\u2039").replace(/>/g, "\u203a").slice(0, n);
   const num = (v, a, b, d) => v === "" || v == null || !Number.isFinite(+v) ? d : clampF(Math.round(+v * 100) / 100, a, b);
   const arr = (v, max) => Array.isArray(v) ? v.slice(0, max) : [];
   const strs = (v, max, n) => arr(v, max).map(x => s(x, n).trim()).filter(Boolean);

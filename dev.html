@@ -3,6 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Games run in a frame built from text (srcdoc). This policy is inherited by that frame and stops it from loading or becoming
+     any other page: without it, a sandboxed game could navigate itself to an outside address and shed its no-network policy. -->
+<meta http-equiv="Content-Security-Policy" content="frame-src 'none'; object-src 'none'; base-uri 'self'">
 <title>Igloo</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bungee&family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@500;600;700&display=swap" rel="stylesheet">
@@ -1073,7 +1076,9 @@ function sanitizeV3(o){
   if (!o || typeof o !== "object") throw new Error("That isn't a cartridge.");
   if (!(o.v >= 3)) o = upgradeOld(o);
   if (!o.title || !(o.persona || o.character)) throw new Error("A cartridge needs at least a title and a character.");
-  const s = (v, n = 2000) => String(v ?? "").slice(0, n);
+  // A cart is text and numbers. Angle brackets are swapped for look-alikes on the way in, so no field can ever carry markup
+  // into the page, whatever a later template forgets to escape.
+  const s = (v, n = 2000) => String(v ?? "").replace(/</g, "\u2039").replace(/>/g, "\u203a").slice(0, n);
   const num = (v, a, b, d) => v === "" || v == null || !Number.isFinite(+v) ? d : clampF(Math.round(+v * 100) / 100, a, b);
   const arr = (v, max) => Array.isArray(v) ? v.slice(0, max) : [];
   const strs = (v, max, n) => arr(v, max).map(x => s(x, n).trim()).filter(Boolean);
@@ -1833,7 +1838,7 @@ function newGame(c, resuming){
     if (c.opening){ addMsg("npc", c.opening); G.history.push({role:"assistant", content:c.opening}); sayLine(c.opening, c); }
   }
   $("#pPic").innerHTML = portraitSVG(c, "neutral"); $("#pKick").textContent = `${c.daily ? "Daily challenge · " : ""}${genreName(c.genre)} · ${c.character}`; $("#pTitle").textContent = c.title;
-  $("#cartInfo").innerHTML = `${kb(cartSize(c))} cartridge · ${c.engine === "social" ? "conversation rules" : c.engine === "dice" ? "d20 rules" : "haggling rules"}${c.community ? ` · by ${esc(c.author)}${c.issue ? ` (<a href="${REPO_URL}/issues/${c.issue}" target="_blank" rel="noopener">submission</a>)` : ""}` : ""}${USER_CARTS.some(x => x.id === c.id) ? ` · <a href="#edit-${esc(c.id)}">edit this cart</a>` : ` · <a href="#fork-${esc(c.id)}">remix this cart</a>`} · <a href="#" data-sharecart>copy a play link</a>. The rules decide every number; the model only voices ${esc(c.character)}.<br>Built for ${RT[c.runtime]?.name || "Pocket"}. Adapter: none, prompt only.`;
+  $("#cartInfo").innerHTML = `${kb(cartSize(c))} cartridge · ${c.engine === "social" ? "conversation rules" : c.engine === "dice" ? "d20 rules" : "haggling rules"}${c.community ? ` · by ${esc(c.author)}${c.issue ? ` (<a href="${REPO_URL}/issues/${+c.issue || 0}" target="_blank" rel="noopener">submission</a>)` : ""}` : ""}${USER_CARTS.some(x => x.id === c.id) ? ` · <a href="#edit-${esc(c.id)}">edit this cart</a>` : ` · <a href="#fork-${esc(c.id)}">remix this cart</a>`} · <a href="#" data-sharecart>copy a play link</a>. The rules decide every number; the model only voices ${esc(c.character)}.<br>Built for ${RT[c.runtime]?.name || "Pocket"}. Adapter: none, prompt only.`;
   renderSugg(); renderMeters(); renderGate(); renderShareBar(c); renderHelp(); renderNotes(); renderRtWarn();
 }
 function setPortrait(mood){
@@ -1888,10 +1893,10 @@ function renderMeters(){
   $("#meters").innerHTML = c.stats.map(s => {
     const v = G.stats[s.key], pct = clamp((v - s.min) / ((s.max - s.min)||1) * 100, 0, 100);
     const goal = [s.win!=null && `win at ${s.win}`, s.winBelow!=null && `win at ${s.winBelow} or less`, s.loseBelow!=null && s.loseBelow>0 && `lose at ${s.loseBelow}`, s.loseAbove!=null && `lose at ${s.loseAbove}`].filter(Boolean).join(" · ");
-    const extra = c.engine === "barter" && s.key === "PRICE" ? `your budget: ${c.budget} ${c.barter.cur}` : c.engine === "social" && s === c.stats[0] ? `mood: ${moodOf(c, v)}` : "";
+    const extra = c.engine === "barter" && s.key === "PRICE" ? `your budget: ${+c.budget} ${esc(c.barter.cur)}` : c.engine === "social" && s === c.stats[0] ? `mood: ${esc(moodOf(c, v))}` : "";
     const scale = s.mode === "set" || s.max <= 20 ? `${v}` : `${v}/${s.max}`;
     return `<div class="meter"><div class="l"><span>${esc(s.label)}</span><b>${scale}</b></div><div class="mb"><i style="width:${s.mode==="set"?clamp(v/c.stats[0].start*100,0,100):pct}%;background:${hex(s.color)||"var(--acc)"}"></i></div>${goal||extra?`<div class="goal">${[goal, extra].filter(Boolean).join(" · ")}</div>`:""}</div>`;
-  }).join("") + (c.sheet ? `<div class="small">Your sheet: ${Object.entries(c.sheet).map(([k,v])=>`${k} +${v}`).join(" · ")}</div>` : "");
+  }).join("") + (c.sheet ? `<div class="small">Your sheet: ${Object.entries(c.sheet).map(([k,v])=>`${esc(k)} +${+v}`).join(" · ")}</div>` : "");
 }
 function addMsg(kind, text, who, record = true){
   const d = document.createElement("div"); d.className = "msg " + kind;
@@ -2468,6 +2473,9 @@ const gameUsesCdn = html => CDN_RE.test(String(html || ""));
 
 /* Runs inside the game's frame. Answers fetch() calls to the OpenAI API path from the player's in-browser model. */
 const SHIM = `(() => {
+  // No peer connections from a game: they are a way out to the network that the frame's policy does not cover. (Best effort;
+  // a browser gives a page no switch that turns WebRTC off for good.)
+  for (const k of ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel", "WebTransport"]) try { Object.defineProperty(window, k, {value:undefined, writable:false, configurable:false}); } catch (e) {}
   const BASE = [/^https?:\\/\\/api\\.openai\\.com\\/v1\\//, /^https?:\\/\\/(igloo|cartridge)\\.local\\/v1\\//, /^\\/?v1\\//];
   const pending = new Map(); let n = 0;
   addEventListener("message", e => { if (e.source !== parent) return; const m = e.data; if (!m || m.cz !== 1 || !pending.has(m.id)) return; pending.get(m.id)(m); });
@@ -2542,22 +2550,14 @@ const SHIM = `(() => {
   for (const name of ["igloo", "cartridge"]) Object.defineProperty(window, name, {value:frozen, writable:false, configurable:false});   // "cartridge" is the older name; carts already published use it
 })();`;
 
-/* Inject CSP + SHIM before any script or comment can execute or confuse tag matching. */
+/* The game's policy and the shim go first in the document, in a <head> of our own, whatever the game's markup looks like.
+   (Looking for the game's own <head> to put them in is how a "<header>" once got the policy placed where browsers ignore it.)
+   The parser folds the game's own <html>/<head> tags into ours. */
 function gameDoc(html, opts = {}){
   const raw = String(html || "");
   const csp = (opts.strict ?? !gameUsesCdn(raw)) ? GAME_CSP_STRICT : GAME_CSP_CDN;
   const head = `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><script>${SHIM}<\/script>`;
-  // Strip any leading DOCTYPE so we always place CSP + SHIM first in the document stream
-  const cleaned = raw.replace(/^\s*<!doctype[^>]*>/i, "");
-  // If <head> appears before any <script> and outside comments, insert inside <head>; otherwise prepend directly
-  const noComments = cleaned.replace(/<!--[\s\S]*?-->/g, m => " ".repeat(m.length));
-  const headM = /<head[^>]*>/i.exec(noComments);
-  const scriptM = /<script\b/i.exec(noComments);
-  if (headM && (!scriptM || headM.index < scriptM.index)){
-    const at = headM.index + headM[0].length;
-    return "<!DOCTYPE html>" + cleaned.slice(0, at) + head + cleaned.slice(at);
-  }
-  return "<!DOCTYPE html><head>" + head + "</head>" + cleaned;
+  return "<!DOCTYPE html><html><head>" + head + "</head>" + raw.replace(/^\s*<!doctype[^>]*>/i, "");
 }
 
 /* ---------- storage: uploads live in this browser (IndexedDB) ---------- */
@@ -2738,7 +2738,7 @@ async function playGame(g){
   $("#gActs").innerHTML = (g.shared ? `<button type="button" class="ok sm" data-savegame>Save to your games</button>` : "") + `<button type="button" class="ghost sm" data-sharegame>Copy play link</button>`;
   $("#gTitle").textContent = g.title; $("#gKick").textContent = `Uploaded game${g.author ? " · by " + g.author : ""}`;
   $("#gInfo").textContent = g.blurb || "";
-  if (g.community && g.issue) $("#gKick").innerHTML = `Community game · by ${esc(g.author)} · <a href="${REPO_URL}/issues/${g.issue}" target="_blank" rel="noopener">submission</a>`;
+  if (g.community && g.issue) $("#gKick").innerHTML = `Community game · by ${esc(g.author)} · <a href="${REPO_URL}/issues/${+g.issue || 0}" target="_blank" rel="noopener">submission</a>`;
   const badge = $("#gNetBadge");
   if (badge) badge.innerHTML = usesCdn ? `<span class="dot" style="background:var(--acc2)"></span>Sandboxed · CDN scripts` : `<span class="dot y"></span>Strict offline · no network`;
   const holder = $("#gFrameWrap"); holder.querySelector("iframe")?.remove();
@@ -3611,16 +3611,20 @@ const dlText = d => d.total ? `${fmtGb(d.done)} of ${fmtGb(d.total)}${d.rate ? `
 const dlBar = d => `<div class="dl"><div class="dlb"><i style="width:${stPct(d)}%"></i></div><span>${dlText(d)}</span></div>`;
 const tierPill = t => `<span class="tier t-${esc(t)}">${esc(ST.tiers[t]?.name || t)}</span>`;
 
+/* The desktop app writes a key into the page when the player opens it on the computer itself (never when another site or a
+   script opened it). Sending it back is what makes this page the app's own page; it is taken out of the document at once. */
+const ADMIN_KEY = (() => { const m = document.querySelector('meta[name="igloo-admin"]'), k = m?.content || ""; m?.remove(); return k; })();
+const stAuth = () => ({...(DB.station.token ? {Authorization:"Bearer " + DB.station.token} : {}), ...(ADMIN_KEY && ST.base === location.origin ? {"X-Igloo-Admin":ADMIN_KEY} : {})});
 async function stFetch(path, o = {}){
   let r;
-  try { r = await fetch(ST.base + path, {method:o.method || (o.body ? "POST" : "GET"), headers:{...(o.body ? {"Content-Type":"application/json"} : {}), ...(DB.station.token ? {Authorization:"Bearer " + DB.station.token} : {})}, body:o.body ? JSON.stringify(o.body) : undefined, signal:o.signal}); }
+  try { r = await fetch(ST.base + path, {method:o.method || (o.body ? "POST" : "GET"), headers:{...(o.body ? {"Content-Type":"application/json"} : {}), ...stAuth()}, body:o.body ? JSON.stringify(o.body) : undefined, signal:o.signal}); }
   catch (e) { throw Object.assign(new Error(`Can't reach ${ST.name || "the desktop app"}. Is Igloo still open on that computer?`), {code:"offline"}); }
   const j = await r.json().catch(() => ({}));
   if (!r.ok){ if (r.status === 401){ ST.level = "none"; } throw Object.assign(new Error(j.error?.message || `The desktop app answered ${r.status}.`), {status:r.status, code:j.error?.code}); }
   return j;
 }
 async function stationHello(base){
-  const r = await fetch(base + "/igloo/hello", {headers:DB.station.token ? {Authorization:"Bearer " + DB.station.token} : {}, signal:AbortSignal.timeout(2500)});
+  const r = await fetch(base + "/igloo/hello", {headers:{...(DB.station.token ? {Authorization:"Bearer " + DB.station.token} : {}), ...(ADMIN_KEY && base === location.origin ? {"X-Igloo-Admin":ADMIN_KEY} : {})}, signal:AbortSignal.timeout(2500)});
   const h = await r.json(); if (h.app !== "igloo-station") throw new Error("not a station");
   ST.on = true; ST.base = base; ST.level = h.level; ST.name = h.name || "your computer";
   if (!DB.station.seen || DB.station.base !== base){ DB.station.seen = 1; DB.station.base = base; DB.rt = "local"; save(); }

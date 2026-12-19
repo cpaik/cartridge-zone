@@ -112,6 +112,19 @@ test("cleanVoice strips arbitrary community character prefixes dynamically", () 
   assert.equal(fn.cleanVoice('<think>\nHe ordered badly. Be dry.\n</think>\n\nRafe: Fine, one latte coming up.', customCart, true, ""), "Fine, one latte coming up.");
 });
 
+test("a cart can't carry markup into the page", () => {
+  const evil = R.sanitizeV3({v: 3, title: "<img src=x onerror=alert(1)>", character: "<b>Bo</b>", persona: "p <script>x</script>", engine: "social",
+    moods: ["<svg onload=e=eval>", "<svg onload=e(name)>", "c", "d", "e"], meters: [{label: "<i>Trust</i>"}], medals: [{name: "<u>M</u>", desc: "<a href=x>"}]});
+  const all = JSON.stringify(evil, (k, v) => k === "op" ? undefined : v);   // "op" is one of two fixed comparison signs, never cart text
+  assert.ok(!/[<>]/.test(all), "no angle bracket survives in any field: " + all.slice(0, 200));
+  assert.equal(evil.moods.length, 5);
+  const barter = R.sanitizeV3({v: 3, title: "t", persona: "p", engine: "barter", barter: {cur: "<svg onload=x>", item: "<b>"}});
+  assert.ok(!/[<>]/.test(JSON.stringify(barter)));
+  // and the two places that once printed cart text unescaped now escape it
+  const app = src("app.js");
+  assert.ok(app.includes("${esc(c.barter.cur)}") && app.includes("${esc(moodOf(c, v))}"));
+});
+
 // 7. Hardened gameDoc CSP & shim injection
 test("gameDoc injects strict CSP and SHIM before comments or early scripts", () => {
   const arcadeSrc = src("arcade.js");
@@ -126,6 +139,14 @@ test("gameDoc injects strict CSP and SHIM before comments or early scripts", () 
   assert.ok(cspIdx > 0 && cspIdx < attackerIdx, "CSP must appear before attacker script");
   assert.ok(shimIdx > 0 && shimIdx < attackerIdx, "SHIM must appear before attacker script");
   assert.ok(doc.includes(fn.GAME_CSP_STRICT), "offline game should get strict CSP");
+  // The policy is always at the very start, in a head of our own. A game can't steer it somewhere browsers ignore it:
+  // "<header>" was once mistaken for "<head>", which put the policy in the body.
+  for (const sneaky of ['<header>hi</header><script>fetch("http://192.168.1.1/")</script>', 'text first <head></head><script>x()</script>', '<HEADER class=a><script>x()</script>', '<html><body><script>x()</script>']){
+    const d = fn.gameDoc(sneaky);
+    assert.ok(d.startsWith('<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="' + fn.GAME_CSP_STRICT + '"><script>'), "policy first: " + sneaky);
+    assert.ok(d.indexOf("</head>") < d.indexOf(sneaky.slice(0, 12)), "the game's markup comes after our head: " + sneaky);
+  }
+  assert.match(fn.GAME_CSP_STRICT, /connect-src 'none'/); assert.match(fn.GAME_CSP_STRICT, /frame-src 'none'/); assert.match(fn.GAME_CSP_STRICT, /form-action 'none'/);
   // CDN-using HTML gets CDN CSP
   const cdnHtml = '<!DOCTYPE html><html><head><script type="module">import OpenAI from "https://esm.sh/openai";</script></head></html>';
   assert.equal(fn.gameUsesCdn(cdnHtml), true);

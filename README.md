@@ -70,7 +70,22 @@ Carts you keep on the computer appear on the phone.
 
 **Models live on disk, outside the browser,** in `~/.igloo/models`. The Models page lists what is installed and what is available, with resumable, checksummed downloads from Hugging Face. Because nothing has to fit in a browser tab there is a fourth tier, **Studio**, for models like Muse Glimmer 30B; a Studio model is never downloaded unasked. You can add any GGUF repo by name, a `.gguf` file you already have, or point the app at Ollama or LM Studio and use their models from the same list.
 
-**Who can use it.** The app's own page on the computer can do everything. A paired device, or a page served from `localhost` (a developer's game), can chat and start an installed model. Nobody else gets past hello: other sites are refused, the port is closed to the network until phone play is on, and only a hash of each device's token is stored.
+**Who can use it.** Three levels, decided for every request:
+
+- *The app's own page* can do everything. Being on the computer is not enough for that: the app writes a key into its page when you open it yourself (the app window, a typed address, a bookmark), and never when another site or a script opened it. A page without the key can play, not manage.
+- *A paired device*, a page served from `localhost` (a developer's game), or a local program can chat, start an installed model and read the library.
+- *Nobody else* gets past hello: other sites are refused, the port is closed to the network until phone play is on, and only a hash of each device's token is kept.
+
+**What a game can't do.** Games are other people's code, so the app assumes the worst of them:
+
+- A game runs in a sandboxed frame with no network. Its policy is always the first thing in the frame, and the page around it forbids the frame from loading or becoming any other page, so a game can't navigate itself somewhere that has no policy.
+- A game talks to the model and nothing else. Only chat fields are passed to the engine, with a ceiling on length; no file paths, switches or other models get through.
+- A cart is text and numbers. Angle brackets are replaced when a cart is read, and cart text is escaped where it is shown, so a shared cart can't carry script into the page.
+- The model engine's own port has a key that only the app knows, and refuses cross-origin use. A web page can't go around the app to it.
+- The app window loads the app's page and nothing else. It opens only `https` links, in your browser. It grants no camera, microphone, location or device access.
+- The app's page can't be put in a frame by another site.
+
+Not covered: a game can still ask the browser for a WebRTC connection (the app removes the API from the game and limits it in the desktop window, but a browser has no switch that turns it off for a frame), and a game that is allowed to load scripts from the public CDNs is trusting those CDNs.
 
 **It measures instead of guessing.** Every reply updates a running tokens-per-second figure for the model that gave it. The Models page shows it per model and says so when the one you are running is too slow to feel like conversation.
 
