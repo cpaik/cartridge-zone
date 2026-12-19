@@ -196,7 +196,7 @@ test("run: starts llama-server, waits for it, and proxies chat", async () => {
   assert.equal((await call("/igloo/models")).json.models.find(m => m.key === "tiny").ctx, 8192);
   const r = await call("/v1/chat/completions", {method: "POST", body: {model: "whatever", messages: [{role: "user", content: "hi"}], extra_body: {enable_thinking: false}}});
   assert.equal(r.json.choices[0].message.content, "Spoken by the fake llama server.");
-  assert.deepEqual(r.json.echo, {model: "tiny", kwargs: {enable_thinking: false}, format: null, extra_body: false, keys: ["chat_template_kwargs", "max_tokens", "messages", "model", "stream"], max_tokens: 4096, cors: "localhost", keyed: true, keyOnArgv: false});
+  assert.deepEqual(r.json.echo, {model: "tiny", kwargs: {enable_thinking: false}, format: null, extra_body: false, keys: ["chat_template_kwargs", "max_tokens", "messages", "model", "stream"], max_tokens: 4096, cors: "localhost", effort: "low", keyed: true, keyOnArgv: false});
   // a game can't pass the engine anything but a chat: no extra switches, no runaway lengths, no pile of parallel answers
   const greedy = await call("/v1/chat/completions", {method: "POST", body: {messages: [{role: "user", content: "hi"}], max_tokens: 9e9, n: 64, slot_id: 3, cache_prompt: false, lora: [{id: 0, scale: 1}], id_slot: 1, response_fields: ["__proto__"], chat_template_kwargs: {x: 1}, stream_options: {x: 1}, temperature: 0.5}});
   assert.deepEqual(greedy.json.echo.keys, ["chat_template_kwargs", "max_tokens", "messages", "model", "stream", "temperature"]); assert.deepEqual(greedy.json.echo.kwargs, {enable_thinking: false}, "the station's own switch, not the caller's"); assert.equal(greedy.json.echo.max_tokens, 4096);
@@ -213,6 +213,28 @@ test("chat: streaming carries words, a usage chunk with speed, and [DONE]", asyn
   const chunks = lines.slice(0, -1).map(l => JSON.parse(l));
   assert.equal(chunks.map(c => c.choices[0]?.delta?.content || "").join(""), "Spoken by the fake llama server.");
   assert.equal(chunks.filter(c => c.usage).length, 1); assert.equal(chunks.find(c => c.usage).usage.extra.decode_tokens_per_s, 33);
+});
+test("a model with no off switch for its thinking: room for it, one retry, and none of it reaches the game", async () => {
+  const ask = (text, extra = {}) => call("/v1/chat/completions", {method: "POST", body: {messages: [{role: "user", content: text}], max_tokens: 60, ...extra}});
+  assert.equal(normalize({messages: [{role: "user", content: "x"}], max_tokens: 60}, {kind: "llama", model: "m"}, 1024).max_tokens, 1084);
+  // the first time, the model spends the whole limit thinking; the station asks again with room and hands over the answer
+  const a = await ask("[think:200] hi");
+  assert.equal(a.json.choices[0].message.content, "Spoken by the fake llama server."); assert.equal(a.json.choices[0].finish_reason, "stop");
+  assert.ok(!("reasoning_content" in a.json.choices[0].message), "thinking stays in the station"); assert.equal(a.json.echo.max_tokens, 60 + 3072);
+  // from then on it gets room up front, and that is remembered for the next start
+  const b = await ask("[think:200] hi"); assert.equal(b.json.echo.max_tokens, 60 + 1024); assert.equal(b.json.choices[0].message.content, "Spoken by the fake llama server.");
+  assert.equal(station.state.running.thinks, true); assert.equal(station.cfg.thinks.tiny, true);
+  // streamed: nothing of the starved first try is passed on, and the answer arrives once
+  const lines = await sse(await call("/v1/chat/completions", {raw: true, method: "POST", body: {stream: true, max_tokens: 60, messages: [{role: "user", content: "[think:2000] hi"}]}}));
+  const chunks = lines.slice(0, -1).map(l => JSON.parse(l));
+  assert.equal(chunks.map(c => c.choices[0]?.delta?.content || "").join(""), "Spoken by the fake llama server.");
+  assert.ok(chunks.every(c => !("reasoning_content" in (c.choices[0]?.delta || {}))) && !chunks.some(c => c.choices[0]?.finish_reason === "length"));
+  assert.equal(chunks.filter(c => c.usage).length, 1); assert.equal(chunks.find(c => c.usage).echo.max_tokens, 60 + 3072);
+  // a model that never gets to the point is asked twice, not forever, and the empty reply is passed on as it is
+  const c = await ask("[think:9000] hi"); assert.equal(c.json.choices[0].message.content, ""); assert.equal(c.json.choices[0].finish_reason, "length"); assert.ok(!("reasoning_content" in c.json.choices[0].message));
+  const cs = (await sse(await call("/v1/chat/completions", {raw: true, method: "POST", body: {stream: true, max_tokens: 60, messages: [{role: "user", content: "[think:9000] hi"}]}}))).slice(0, -1).map(l => JSON.parse(l));
+  assert.equal(cs.map(x => x.choices[0]?.delta?.content || "").join(""), ""); assert.equal(cs.filter(x => x.choices[0]?.finish_reason === "length").length, 1); assert.equal(cs.filter(x => x.usage).length, 1);
+  station.state.running.thinks = false; delete station.cfg.thinks.tiny;   // the tests after this one use the same model as an ordinary one
 });
 test("chat: one generation at a time, in order", async () => {
   const t0 = Date.now(), order = [];

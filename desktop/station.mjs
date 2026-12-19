@@ -62,7 +62,12 @@ export const lanAddresses = () => Object.entries(os.networkInterfaces()).flatMap
    dialect (a JSON schema as a string, extra_body.enable_thinking); everything else speaks plain OpenAI. */
 const PASS = ["messages", "max_tokens", "max_completion_tokens", "temperature", "top_p", "top_k", "min_p", "presence_penalty", "frequency_penalty", "repeat_penalty", "seed", "stop", "stream", "response_format", "tools", "tool_choice"];
 const MAX_TOKENS = 4096;
-export function normalize(body, run){
+/* Some reasoning models have no off switch: they think first whatever they are told, and the thinking is spent out of
+   the same token limit as the answer. Ask one for a 60-token line and it comes back empty. So once a model has been
+   seen thinking, every request gets this much room on top of what the game asked for, and the thinking itself never
+   reaches the game. The second figure is for the one retry when even that wasn't enough. */
+const THINK_ROOM = [1024, 3072];
+export function normalize(body, run, room = 0){
   if (!body || typeof body !== "object" || !Array.isArray(body.messages) || !body.messages.length) throw new HttpError(400, "messages must be a non-empty array.");
   // Only the fields a game needs are passed on, with ceilings. Anything else a caller adds (file paths, other models,
   // engine switches, many parallel answers) stops here.
@@ -70,6 +75,7 @@ export function normalize(body, run){
   for (const k of PASS) if (body[k] !== undefined) b[k] = body[k];
   for (const k of ["max_tokens", "max_completion_tokens"]) if (b[k] !== undefined) b[k] = Math.max(1, Math.min(MAX_TOKENS, Math.floor(+b[k]) || 1));
   if (run.kind === "llama" && b.max_tokens === undefined && b.max_completion_tokens === undefined) b.max_tokens = MAX_TOKENS;
+  if (room) for (const k of ["max_tokens", "max_completion_tokens"]) if (b[k] !== undefined) b[k] += room;
   b.model = run.model;
   const rf = b.response_format;
   if (rf?.type === "json_object" && rf.schema){
@@ -125,9 +131,9 @@ export async function createStation(opts = {}){
   const modelsDir = path.join(home, "models"), libDir = path.join(home, "library"), cfgFile = path.join(home, "station.json");
   await fsp.mkdir(modelsDir, {recursive: true}); await fsp.mkdir(libDir, {recursive: true});
 
-  const cfg = {name: os.hostname().replace(/\.local$/, "") || "This computer", devices: [], lan: false, server: null, custom: [], tiers: {}, last: "", setup: {done: false}, idleMin: 20, updates: true, speeds: {},
+  const cfg = {name: os.hostname().replace(/\.local$/, "") || "This computer", devices: [], lan: false, server: null, custom: [], tiers: {}, last: "", setup: {done: false}, idleMin: 20, updates: true, speeds: {}, thinks: {},
     tunnel: {on: false, port: 0, privateKey: "", publicKey: "", host: "", away: false, peers: []}};
-  try { const saved = JSON.parse(await fsp.readFile(cfgFile, "utf8")); Object.assign(cfg, saved, {tunnel: {...cfg.tunnel, ...saved.tunnel}, speeds: {...saved.speeds}}); } catch {}
+  try { const saved = JSON.parse(await fsp.readFile(cfgFile, "utf8")); Object.assign(cfg, saved, {tunnel: {...cfg.tunnel, ...saved.tunnel}, speeds: {...saved.speeds}, thinks: {...saved.thinks}}); } catch {}
   if (!Array.isArray(cfg.tunnel.peers)) cfg.tunnel.peers = [];
   let writing = Promise.resolve();
   const saveCfg = () => (writing = writing.then(async () => { const tmp = cfgFile + ".tmp"; await fsp.writeFile(tmp, JSON.stringify(cfg, null, 2), {mode: 0o600}); await fsp.rename(tmp, cfgFile); }).catch(e => console.error("station: couldn't save settings", e)));
@@ -327,7 +333,7 @@ export async function createStation(opts = {}){
           const eng = await ensureEngine();
           const p = await freePort(), file = path.isAbsolute(inst.files[0]) ? inst.files[0] : path.join(modelDir(key), inst.files[0]);
           // No -ngl: llama.cpp puts as many layers on the GPU as fit and the rest on the CPU, which is what we want on any machine.
-          const args = ["-m", file, "--host", "127.0.0.1", "--port", String(p), "-c", String(m.ctx || 8192), "--jinja", "--no-webui", "--cors-origins", "localhost", ...(m.think ? ["--reasoning", "off"] : []), ...(m.custom && Array.isArray(m.args) ? m.args : []), ...(opts.llamaArgs || [])];
+          const args = ["-m", file, "--host", "127.0.0.1", "--port", String(p), "-c", String(m.ctx || 8192), "--jinja", "--no-webui", "--cors-origins", "localhost", ...(m.think ? ["--reasoning", "off", "--reasoning-effort", "low"] : []), ...(m.custom && Array.isArray(m.args) ? m.args : []), ...(opts.llamaArgs || [])];
           // The engine listens on a loopback port of its own. Without a key any web page could find that port and use the
           // engine directly, around pairing and everything else here. The key is new on every start and goes in the
           // environment, not on the command line where other programs can read it.
@@ -349,7 +355,7 @@ export async function createStation(opts = {}){
           })();
           failed.catch(() => {});
           await Promise.race([healthy, failed]);
-          const run = st.running = {key, name: m.name, kind: "llama", url: `http://127.0.0.1:${p}/v1`, auth: engineKey, model: key, child, think: !!m.think, request: m.request};
+          const run = st.running = {key, name: m.name, kind: "llama", url: `http://127.0.0.1:${p}/v1`, auth: engineKey, model: key, child, think: !!m.think, thinks: !!cfg.thinks[key], request: m.request};
           child.once("exit", code => { if (st.running === run){ st.running = null; st.error = `${m.name} stopped unexpectedly (exit ${code}).`; } });
         }
       }
@@ -390,10 +396,16 @@ export async function createStation(opts = {}){
     if (Date.now() - speedSaved > 60000){ speedSaved = Date.now(); saveCfg(); }
   }
   const speedOf = (tokens, t0, first) => { const s = Math.max(0.05, (Date.now() - (first || t0)) / 1000); return +(tokens / s).toFixed(1); };
-  async function upstream(body, signal){
+  /* A model seen thinking gets room for it from then on (remembered between starts), see THINK_ROOM. */
+  function noteThinker(run){
+    if (run.thinks) return;
+    run.thinks = true;
+    if (run.key && !cfg.thinks[run.key]){ cfg.thinks[run.key] = true; saveCfg(); }
+  }
+  async function upstream(body, signal, again = false){
     await ensureRunning();
     const run = st.running; st.lastUse = Date.now(); st.idled = "";
-    const b = normalize(body, run);
+    const b = normalize(body, run, again ? THINK_ROOM[1] : run.thinks ? THINK_ROOM[0] : 0);
     if (run.kind === "mock") return {run, b, mock: mockText(b, st.mockN++)};
     let r;
     try { r = await fetch(run.url + "/chat/completions", {method: "POST", headers: {"content-type": "application/json", ...(run.auth ? {authorization: "Bearer " + run.auth} : {})}, body: JSON.stringify(b), signal}); }
@@ -401,15 +413,19 @@ export async function createStation(opts = {}){
     if (!r.ok) throw new HttpError(r.status === 400 ? 400 : 502, `${run.name} answered ${r.status}: ${(await r.text()).slice(0, 300)}`);
     return {run, b, r};
   }
+  // all thinking and no answer: the limit ran out before the model got to the point
+  const thoughtOnly = c => !!c && c.finish_reason === "length" && !c.message?.content && !c.message?.tool_calls?.length && !!c.message?.reasoning_content;
   async function complete(body, signal){
-    const t0 = Date.now(), u = await upstream({...body, stream: false}, signal);
+    const t0 = Date.now(); let u = await upstream({...body, stream: false}, signal);
     if (u.mock !== undefined) return {id: "igloo-mock", object: "chat.completion", created: Math.floor(t0 / 1000), model: u.run.model, choices: [{index: 0, message: {role: "assistant", content: u.mock}, finish_reason: "stop"}], usage: {prompt_tokens: 0, completion_tokens: u.mock.split(/\s+/).length, extra: {decode_tokens_per_s: 60}}};
-    const j = await u.r.json();
+    let j = await u.r.json();
+    if (thoughtOnly(j.choices?.[0])){ noteThinker(u.run); u = await upstream({...body, stream: false}, signal, true); j = await u.r.json(); }
+    for (const c of j.choices || []) if (c.message && "reasoning_content" in c.message){ if (c.message.reasoning_content) noteThinker(u.run); delete c.message.reasoning_content; }
     if (j.usage){ j.usage.extra = {decode_tokens_per_s: j.timings?.predicted_per_second || speedOf(j.usage.completion_tokens || 0, t0), ...j.usage.extra}; noteSpeed(u.run, j.usage.extra.decode_tokens_per_s, j.usage.completion_tokens || 0, !!j.timings?.predicted_per_second); }
     return j;
   }
   async function streamTo(res, body, signal){
-    const t0 = Date.now(), u = await upstream({...body, stream: true}, signal);
+    const t0 = Date.now(); let u = await upstream({...body, stream: true}, signal);
     res.writeHead(200, {"content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache", "x-accel-buffering": "no"});
     const send = o => res.write("data: " + JSON.stringify(o) + "\n\n");
     let tokens = 0, first = 0, sawUsage = false, tps = 0;
@@ -417,20 +433,36 @@ export async function createStation(opts = {}){
       for (const w of u.mock.split(/(?<=\s)/)){ if (signal.aborted) return; send({id: "igloo-mock", object: "chat.completion.chunk", model: u.run.model, choices: [{index: 0, delta: {content: w}, finish_reason: null}]}); tokens++; await sleep(opts.mockDelay ?? 15); }
       send({id: "igloo-mock", object: "chat.completion.chunk", model: u.run.model, choices: [{index: 0, delta: {}, finish_reason: "stop"}]});
     } else {
-      const dec = new TextDecoder(); let buf = "";
-      for await (const chunk of u.r.body){
-        buf += dec.decode(chunk, {stream: true});
-        let i;
-        while ((i = buf.indexOf("\n")) >= 0){
-          const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
-          if (!line.startsWith("data:")) continue;
-          const d = line.slice(5).trim(); if (!d || d === "[DONE]") continue;
-          let ch; try { ch = JSON.parse(d); } catch { continue; }
-          if (ch.choices?.[0]?.delta?.content){ tokens++; first ||= Date.now(); }
-          if (ch.timings?.predicted_per_second) tps = ch.timings.predicted_per_second;
-          if (ch.usage){ sawUsage = true; ch.usage.extra = {decode_tokens_per_s: tps || speedOf(ch.usage.completion_tokens || tokens, t0, first), ...ch.usage.extra}; }
-          send(ch);
+      /* Thinking is dropped from the stream. Until the first word of the answer nothing is passed on (a comment line
+         keeps the connection awake), so a reply that turned out to be all thinking can be asked for again, once, with
+         more room, and the game never knows. */
+      for (let again = false; ; again = true){
+        const dec = new TextDecoder(), held = []; let buf = "", said = false, thought = false, cut = false, quiet = 0;
+        for await (const chunk of u.r.body){
+          buf += dec.decode(chunk, {stream: true});
+          let i;
+          while ((i = buf.indexOf("\n")) >= 0){
+            const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+            if (!line.startsWith("data:")) continue;
+            const d = line.slice(5).trim(); if (!d || d === "[DONE]") continue;
+            let ch; try { ch = JSON.parse(d); } catch { continue; }
+            const c0 = ch.choices?.[0], dl = c0?.delta;
+            if (dl && "reasoning_content" in dl){ if (dl.reasoning_content) thought = true; delete dl.reasoning_content; }
+            if (ch.timings?.predicted_per_second) tps = ch.timings.predicted_per_second;
+            if (dl?.content || dl?.tool_calls){ if (dl.content){ tokens++; first ||= Date.now(); } if (!said){ said = true; for (const h of held.splice(0)) send(h); } }
+            if (c0?.finish_reason === "length" && !said) cut = true;
+            if (!said){
+              if (c0 && !dl?.role && !c0.finish_reason && !ch.usage){ if (Date.now() - quiet > 1000){ quiet = Date.now(); res.write(": thinking\n\n"); } continue; }   // nothing left in it but thinking
+              held.push(ch); continue;
+            }
+            if (ch.usage){ sawUsage = true; ch.usage.extra = {decode_tokens_per_s: tps || speedOf(ch.usage.completion_tokens || tokens, t0, first), ...ch.usage.extra}; }
+            send(ch);
+          }
         }
+        if (thought) noteThinker(u.run);
+        if (!said && thought && cut && !again && !signal.aborted){ u = await upstream({...body, stream: true}, signal, true); continue; }
+        for (const ch of held){ if (ch.usage){ sawUsage = true; ch.usage.extra = {decode_tokens_per_s: tps || speedOf(ch.usage.completion_tokens || tokens, t0, first), ...ch.usage.extra}; } send(ch); }
+        break;
       }
     }
     if (!sawUsage) send({object: "chat.completion.chunk", choices: [], usage: {completion_tokens: tokens, extra: {decode_tokens_per_s: tps || speedOf(tokens, t0, first)}}});

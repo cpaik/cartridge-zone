@@ -11,9 +11,17 @@ http.createServer(async (req, res) => {
   let body = ""; for await (const c of req) body += c;
   const b = JSON.parse(body || "{}"), schema = b.response_format?.json_schema?.schema;
   const text = schema ? JSON.stringify(Object.fromEntries(Object.entries(schema.properties).map(([k, v]) => [k, v.enum ? v.enum[0] : "x"]))) : "Spoken by the fake llama server.";
-  const echo = {model: b.model, kwargs: b.chat_template_kwargs || null, format: b.response_format?.type || null, extra_body: "extra_body" in b, keys: Object.keys(b).sort(), max_tokens: b.max_tokens, cors: val("--cors-origins"), keyed: !!process.env.LLAMA_API_KEY, keyOnArgv: a.includes("--api-key")};
-  if (!b.stream){ res.writeHead(200, {"content-type": "application/json"}); return res.end(JSON.stringify({choices: [{index: 0, message: {role: "assistant", content: text}, finish_reason: "stop"}], usage: {completion_tokens: 6}, timings: {predicted_per_second: 33}, echo})); }
+  /* "[think:N]" in the last message makes this a model with no off switch: N tokens of thinking come first, out of the
+     same limit as the answer, the way llama.cpp reports them (reasoning_content). */
+  const think = +(/\[think:(\d+)\]/.exec(b.messages?.at(-1)?.content || "")?.[1] || 0), max = b.max_tokens ?? Infinity, starved = think > 0 && max <= think;
+  const echo = {model: b.model, kwargs: b.chat_template_kwargs || null, format: b.response_format?.type || null, extra_body: "extra_body" in b, keys: Object.keys(b).sort(), max_tokens: b.max_tokens, cors: val("--cors-origins"), effort: a.includes("--reasoning-effort") ? val("--reasoning-effort") : null, keyed: !!process.env.LLAMA_API_KEY, keyOnArgv: a.includes("--api-key")};
+  if (!b.stream){ res.writeHead(200, {"content-type": "application/json"}); return res.end(JSON.stringify({choices: [{index: 0, message: {role: "assistant", content: starved ? "" : text, ...(think ? {reasoning_content: "hm ".repeat(Math.min(think, max)).trim()} : {})}, finish_reason: starved ? "length" : "stop"}], usage: {completion_tokens: starved ? max : think + 6}, timings: {predicted_per_second: 33}, echo})); }
   res.writeHead(200, {"content-type": "text/event-stream"});
+  if (think){
+    res.write("data: " + JSON.stringify({choices: [{index: 0, delta: {role: "assistant", content: null}, finish_reason: null}]}) + "\n\n");
+    for (let i = 0; i < Math.min(think, max, 12); i++) res.write("data: " + JSON.stringify({choices: [{index: 0, delta: {reasoning_content: "hm "}, finish_reason: null}]}) + "\n\n");
+    if (starved){ res.write("data: " + JSON.stringify({choices: [{index: 0, delta: {}, finish_reason: "length"}]}) + "\n\n"); res.write("data: " + JSON.stringify({choices: [], usage: {completion_tokens: max}, timings: {predicted_per_second: 33}, echo}) + "\n\ndata: [DONE]\n\n"); return res.end(); }
+  }
   for (const w of text.split(/(?<=\s)/)){ res.write("data: " + JSON.stringify({choices: [{index: 0, delta: {content: w}, finish_reason: null}]}) + "\n\n"); await new Promise(r => setTimeout(r, +(process.env.FAKE_DELAY || 5))); }
   res.write("data: " + JSON.stringify({choices: [], usage: {completion_tokens: 6}, timings: {predicted_per_second: 33}, echo}) + "\n\ndata: [DONE]\n\n"); res.end();
 }).listen(+val("--port"), val("--host"));
