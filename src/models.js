@@ -16,6 +16,7 @@ const MODELS = [
   {key:"qwen35-08b", tier:"pocket", name:"Qwen 3.5 0.8B", by:"Alibaba", f16:"Qwen3.5-0.8B-q4f16_1-MLC", f32:"Qwen3.5-0.8B-q4f32_1-MLC", gb:[1.6, 1.9], think:true, note:"The smallest Qwen 3.5. Needs more memory than the other Pocket models."},
   {key:"gemma3-1b", tier:"pocket", name:"Gemma 3 1B", by:"Google", f16:"gemma3-1b-it-q4f16_1-MLC", f32:null, gb:[0.7, 0], note:"The smallest download. Needs a GPU with half-precision support."},
   {key:"llama32-1b", tier:"pocket", name:"Llama 3.2 1B", by:"Meta", f16:"Llama-3.2-1B-Instruct-q4f16_1-MLC", f32:"Llama-3.2-1B-Instruct-q4f32_1-MLC", gb:[0.9, 1.1], classic:true, note:"The original Pocket model. Every built-in cart was playtested on it."},
+  {key:"qwen25-15b", tier:"pocket", name:"Qwen 2.5 1.5B", by:"Alibaba", f16:"Qwen2.5-1.5B-Instruct-q4f16_1-MLC", f32:"Qwen2.5-1.5B-Instruct-q4f32_1-MLC", gb:[1.6, 1.9], judge:0.5, note:"A step up from 1B models that still fits most laptops. Its read of your line gets a half-weight say in the score."},
   {key:"lfm25-350m", tier:"pocket", name:"LFM2.5 350M", by:"Liquid AI", f16:"LFM2.5-350M-q4f16_1-MLC", f32:"LFM2.5-350M-q4f32_1-MLC", gb:[0.5, 0.6], note:"Featherweight, for devices that can't fit anything else. Expect rougher lines."},
 
   {key:"qwen35-2b", tier:"desk", name:"Qwen 3.5 2B", by:"Alibaba", f16:"Qwen3.5-2B-q4f16_1-MLC", f32:"Qwen3.5-2B-q4f32_1-MLC", gb:[2.2, 2.6], think:true, note:"Current-generation and the same size as the old Desk model."},
@@ -24,6 +25,7 @@ const MODELS = [
   {key:"qwen35-4b", tier:"desk", name:"Qwen 3.5 4B", by:"Alibaba", f16:"Qwen3.5-4B-q4f16_1-MLC", f32:"Qwen3.5-4B-q4f32_1-MLC", gb:[3.9, 4.7], think:true, note:"The largest model here that fits a 4 GB budget on most GPUs."},
   {key:"phi4-mini", tier:"desk", name:"Phi-4 mini", by:"Microsoft", f16:"Phi-4-mini-instruct-q4f16_1-MLC", f32:"Phi-4-mini-instruct-q4f32_1-MLC", gb:[3.4, 4.2], note:"Microsoft's small model."},
   {key:"hermes3-3b", tier:"desk", name:"Hermes 3 3B", by:"Nous Research", f16:"Hermes-3-Llama-3.2-3B-q4f16_1-MLC", f32:"Hermes-3-Llama-3.2-3B-q4f32_1-MLC", gb:[2.3, 3.0], classic:true, note:"The original Desk model, a roleplay fine-tune of Llama 3.2."},
+  {key:"qwen25-3b", tier:"desk", name:"Qwen 2.5 3B", by:"Alibaba", f16:"Qwen2.5-3B-Instruct-q4f16_1-MLC", f32:"Qwen2.5-3B-Instruct-q4f32_1-MLC", gb:[2.5, 2.9], note:"Steady and literal. Good at following a stage direction to the letter."},
 
   {key:"qwen35-9b", tier:"tower", name:"Qwen 3.5 9B", by:"Alibaba", f16:"Qwen3.5-9B-q4f16_1-MLC", f32:"Qwen3.5-9B-q4f32_1-MLC", gb:[6.4, 7.5], think:true, note:"The largest current-generation model on the shelf."},
   {key:"qwen3-8b", tier:"tower", name:"Qwen 3 8B", by:"Alibaba", f16:"Qwen3-8B-q4f16_1-MLC", f32:"Qwen3-8B-q4f32_1-MLC", gb:[5.7, 6.9], think:true, note:"A little lighter than Qwen 3.5 9B."},
@@ -35,7 +37,7 @@ const modelsIn = tier => MODELS.filter(m => m.tier === tier);
 /* Which build of a model this GPU can run: half-precision when the adapter has shader-f16, otherwise the f32 build if one exists. */
 const buildOf = (m, f16) => f16 ? m.f16 : m.f32;
 const modelGb = (m, f16) => m.gb[f16 || !m.f32 ? 0 : 1];
-const runsHere = (m, f16) => !!buildOf(m, f16);
+const runsHere = (m, f16) => !m.gone && !!buildOf(m, f16);   // m.gone: the loaded WebLLM build no longer ships it
 /* The model a tier uses: the player's pick if this device can run it; otherwise a classic that's already installed
    (returning players aren't made to download again); otherwise the first model in the tier this device can run. */
 function chooseModel(tier, o = {}){

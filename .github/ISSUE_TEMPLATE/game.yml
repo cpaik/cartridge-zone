@@ -26,6 +26,17 @@ body:
         - Dating sim
         - Mystery
         - Tabletop
+  - type: input
+    id: tags
+    attributes:
+      label: Tags
+      description: Up to five comma-separated tags (optional).
+      placeholder: arcade, sci-fi, puzzle
+  - type: input
+    id: look
+    attributes:
+      label: Cover look
+      description: Optional motif and 3 hex colours, e.g. "disk #1a1d2b #7c5cff #b6f23a".
   - type: textarea
     id: html
     attributes:

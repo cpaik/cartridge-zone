@@ -16,11 +16,11 @@ function modelCard(k, m){
 function renderConsole(){
   const el = $("#consoleBody"); if (!el) return;
   const i = S.gpu?.info || {}, rec = recommendRuntime(), mem = navigator.deviceMemory;
-  const dev = !S.checked ? "Checking your GPU…" : MOCK ? "Demo mode: installs are pretend and lines are scripted. Remove <code>?mock</code> from the address to use real models." : !S.gpu ? "This browser has no WebGPU, so models can't run here. Use Chrome or Edge, Safari 26+, or Firefox 141+ on Windows."
+  const dev = !S.checked ? "Checking your GPU…" : MOCK ? "Demo mode: installs are pretend and lines are scripted. Remove <code>?mock</code> from the address to use real models." : !S.gpu ? "This browser has no WebGPU, so it can't run models itself. Connect a local server below (Ollama, LM Studio), or use Chrome or Edge, Safari 26+, or Firefox 141+ on Windows."
     : `${esc([i.vendor, i.architecture].filter(Boolean).join(" ") || "GPU ready")} · ${S.f16 ? "half-precision shaders: the smaller, faster builds" : "no half-precision shaders: the larger f32 builds"}${mem ? ` · ${mem}${mem >= 8 ? "+" : ""} GB system memory` : ""}`;
   const live = liveModel();
   el.innerHTML = `<div class="panel" style="margin-bottom:18px"><h4>This device</h4><p style="margin:0 0 6px">${dev}</p><p class="small" style="margin:0">Suggested tier for this device: <b>${TIERS[rec].name}</b>. Browsers don't reveal how much GPU memory you have, so that's a cautious guess; if a model fails to start, pick a smaller one. ${live ? `Running now: <b>${esc(live.name)}</b>.` : "Nothing is running yet."}</p></div>`
-    + ORDER.map(k => `<div class="shelfh" style="margin-top:22px"><h2>${TIERS[k].name}</h2><span class="small">${TIERS[k].budget} · ${TIERS[k].who}</span></div><div class="mcards">${modelsIn(k).map(m => modelCard(k, m)).join("")}</div>`).join("")
+    + TIER_ORDER.map(k => `<div class="shelfh" style="margin-top:22px"><h2>${TIERS[k].name}</h2><span class="small">${TIERS[k].budget} · ${TIERS[k].who}</span></div><div class="mcards">${modelsIn(k).map(m => modelCard(k, m)).join("")}</div>`).join("")
     + `<div class="shelfh" style="margin-top:30px"><h2>Audition</h2><span class="small">Not sure which model plays best on your machine? Run the same ${AUDITION.length} turns through each and compare.</span></div>
       <div class="panel"><p class="small" style="margin:0 0 10px">An audition plays fixed lines from the four built-in games through the running model, with the same rules and directions a real game uses, then counts how many replies were usable as written. It takes about a minute and the result is saved on the model's card.</p>
       <div class="row"><button type="button" class="go" id="audBtn" ${!S.loaded || AUD.running || S.busy ? "disabled" : ""}>${AUD.running ? `Auditioning… ${AUD.done} / ${AUD.total}` : live ? `Audition ${esc(live.name)}` : "Start a model to audition it"}</button></div><div id="audOut">${audTable()}</div></div>`
@@ -64,8 +64,10 @@ async function runAudition(){
   renderConsole(); toast("Audition finished");
 }
 async function removeModel(key){
-  const m = modelByKey(key); if (!m || S.loadedModel === key) return;
-  try { if (!MOCK){ const w = await lib(); for (const id of [m.f16, m.f32].filter(Boolean)) if (await w.hasModelInCache(id, S.appConfig)) await w.deleteModelAllInfoInCache(id, S.appConfig); } S.cachedM[key] = false; toast(`${m.name} removed from this browser`); }
+  const m = modelByKey(key); if (!m) return;
+  try {
+    if (S.loadedModel === key){ if (!S.engine?.isLocal) await S.engine?.unload?.(); S.engine = null; S.loaded = null; S.loadedModel = null; }
+    if (!MOCK){ const w = await lib(); for (const id of [m.f16, m.f32].filter(Boolean)) if (await w.hasModelInCache(id, S.appConfig)) await w.deleteModelAllInfoInCache(id, S.appConfig); } S.cachedM[key] = false; toast(`${m.name} removed from this browser`); }
   catch (e) { console.error(e); toast("Couldn't remove that model"); }
   renderRt(); renderConsole();
 }

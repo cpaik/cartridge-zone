@@ -6,12 +6,13 @@ A prototype "Newgrounds for local AI": a game portal where every game runs on a 
 
 ## How it works
 
-- **The runtime is the console.** One model (via [WebLLM](https://github.com/mlc-ai/web-llm)) downloads once and stays cached in the browser. Carts name a tier, never a model, so the lineup can change without touching a single game. The default for each tier (sizes are GPU memory with half-precision shaders):
+- **The runtime is the console.** One model (via [WebLLM](https://github.com/mlc-ai/web-llm)) downloads once and stays cached in the browser — or you can connect a local OpenAI-compatible server (Ollama / LM Studio) even without WebGPU. Carts name a tier, never a model, so the lineup can change without touching a single game. The default for each tier (sizes are GPU memory with half-precision shaders):
   - Pocket: LFM2.5 1.2B, about 1.0 GB
   - Desk: Qwen 3.5 2B, about 2.2 GB
   - Tower: Qwen 3.5 9B, about 6.4 GB
+  - Local server: Ollama (`http://localhost:11434/v1`) or LM Studio (`http://localhost:1234/v1`). Whatever runs there counts as Tower.
 
-  Each tier also offers alternatives (Gemma 3 and 4, Ministral 3, Phi-4 mini, Qwen 3, and the original Llama 3.2 / Hermes 3 / Llama 3.1 lineup as "classics"). See [Console and models](#console-and-models).
+  Each tier also offers alternatives (Gemma 3 and 4, Ministral 3, Phi-4 mini, Qwen 2.5 and 3, and the original Llama 3.2 / Hermes 3 / Llama 3.1 lineup as "classics"). See [Console and models](#console-and-models). A built-in **Storage & Cache Manager** shows browser quota and deletes cached models.
 - **Games are cartridges.** Each one is a character, rules and meters in a few KB, so loading a new game is instant.
 - **Rules decide, the model voices.** Playtests showed small models can't keep score: a 1B model never emitted stat tags, contradicted dice results, and agreed to prices the game didn't record. So every number comes from code:
   - Dating sims score what you say against each character's likes and dislikes.
@@ -46,12 +47,12 @@ The **Console** page (`#console`) is where a player chooses what runs on their G
 - `src/shelf.js`: play links and the community shelf
 - `src/player.js`: profile, avatar, XP, medals, scores, autosave, hints
 - `src/discover.js`: browse, search, game and creator pages, votes, onboarding
-- `scripts/shelf.mjs`, `.github/`: the submission pipeline
-- `src/arcade.js`: uploaded games, the sandbox and the OpenAI-compatible bridge
+- `scripts/shelf.mjs`, `scripts/stats.mjs`, `.github/`: the submission pipeline, community stats snapshotter, and CI checks
+- `src/arcade.js`: uploaded games, the hardened sandbox, OpenAI-compatible bridge, and live Model Inspector
 - `games/`: bundled example games
-- `src/app.js`: the UI and model calls
+- `src/app.js`: the UI, local server adapter, portraits, Web Audio SFX, and model calls
 - `python3 build.py index.html`: assembles the single-file page. Work that hasn't been playtested on a real GPU is built to `dev.html` first (`python3 build.py dev.html`, served at `/dev.html`) and promoted to `index.html` afterwards.
-- `node test/sim.js` and `node test/mc.js`: scripted players and Monte Carlo balance checks
+- `node test/unit.js`, `node test/sim.js`, and `node test/mc.js`: unit tests, scripted players, and Monte Carlo balance checks
 - `node test/platform.js`: the model catalog, reasoning-text filters, daily picks, streaks, coins and wizard drafts
 - `?dev` in the URL exposes `window.CZ` for scripted playtests against a real model. `CZ.fake(engine, tier, modelKey)` swaps in a scripted engine so the real code paths can be tested without a GPU.
 
@@ -63,8 +64,10 @@ The cart maker at `#make` builds any of three game types from plain data:
 
 - **Conversation:** up to three meters, each with its own direction, win and lose points, drift and per-turn cap. Rules say which phrases move which meters and how the character reacts.
   - Phrase syntax: `astronom*` (any ending), `#k` (any number), `phone .. away` (words in between), plus "unless" exceptions.
+  - **Story beats & flags:** rules can optionally require/set flags, show narrator scene beats, and append memory notes to both the character prompt and the player's Notebook.
+  - **Model judge calibration:** add Good / Bad / Neutral example lines so Desk, Tower, and local servers nudge scores and catch paraphrases.
   - Personality sliders set how easily the character is won over or offended. You can also edit reaction directions, mood names and built-in instincts (kindness, insults, questions…).
-- **Dice encounter:** a d20 standoff. You set the foe, HP, the price to pass, DCs, damage and the player's stats.
+- **Dice encounter:** a d20 standoff. You set the foe, HP, the price to pass, DCs, damage, the player's stats, and up to 4 **custom actions** (with their own trigger phrases, stat, DC, and effect).
 - **Haggle:** you set the item, asking price, budget, secret floor, patience and how fast the merchant comes down.
 
 Every cart gets voice controls (persona, example lines, reply length, creativity, and which voice reads the character aloud), a scene narration, endings, suggested lines and cover art.
@@ -79,7 +82,7 @@ Any self-contained HTML game that calls the OpenAI chat API runs at `#upload`, u
 - `GET /v1/models`
 - the official `openai` JS SDK with `baseURL: "https://cartridge.local/v1"`
 
-Calls are answered by the model on the player's GPU, through a bridge from the sandboxed frame. `cartridge.speak(text, {voice, speed})` reads a line aloud with the player's chosen voice engine (it does nothing if they have voices off), and `cartridge.voices()` lists what's available. Games run with `sandbox="allow-scripts allow-forms allow-modals"` and a content security policy that blocks all network access except public script CDNs. A game can't read the site's storage or send players' words anywhere. See `games/zoltar.html` (streaming and JSON mode) and `games/starter.html`.
+Calls are answered by the model on the player's GPU, through a bridge from the sandboxed frame. Games run with `sandbox="allow-scripts allow-forms allow-modals allow-pointer-lock"` and automatically get a **strict offline** CSP (zero network access) unless they import from allowed public script CDNs, in which case they are clearly labeled and still run with `connect-src 'none'`. Uploaded games also get a collapsible **Model Inspector** for live debugging, custom cover/tags metadata, and helper APIs: `cartridge.chat()`, `cartridge.stream()`, `cartridge.json()`, `cartridge.classify()`, `cartridge.player()`, `cartridge.unlockMedal()`, `cartridge.postScore()`, `cartridge.save()`, and `cartridge.load()`. `cartridge.speak(text, {voice, speed})` reads a line aloud with the player's chosen voice engine (it does nothing if they have voices off), and `cartridge.voices()` lists what's available. See `games/zoltar.html` and `games/starter.html`.
 
 ## Players
 
