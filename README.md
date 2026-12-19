@@ -42,24 +42,39 @@ The **Console** page (`#console`) is where a player chooses what runs on their G
 
 1. downloads a small starter model (under 1 GB) and starts it, so you can play within a minute or two;
 2. keeps downloading the best model for your hardware in the background, checks it, and switches to it by itself;
-3. shows a QR code for your phone.
+3. offers to add your phone (two QR codes, see below).
 
 After that there is nothing to manage. The first request from any game starts the model. A model nobody has used for 20 minutes is put away, and comes back on the next request. Closing the window leaves the app in the tray so a phone can keep playing.
 
-**Phone.** Point the phone's camera at the QR code while it is on the same Wi-Fi. The page opens already paired: nothing to type, no app to install. The code carries a one-time key in the part of the link that browsers never send over the network, and it pairs one device. A six-digit code is there as a fallback. Carts you keep on the computer appear on the phone.
+**Phone.** The phone reaches the computer through a [WireGuard](https://www.wireguard.com/) tunnel, so everything between them is encrypted and only phones you have added can connect at all. Adding one takes two scans from the Models page:
+
+1. In the WireGuard app (free, iOS and Android): **+**, *Create from QR code*, scan the first code, switch the tunnel on. The code is a profile made for that phone, with its own key.
+2. With the camera: scan the second code and open the link. The page opens already paired.
+
+How it is built:
+- **Nothing to install on the computer.** The app ships a user-space WireGuard endpoint ([wireproxy](https://github.com/whyvl/wireproxy): wireguard-go with its own small network stack), pinned and checksummed like the model engine. No driver, no administrator prompt, no new network adapter. It listens on one UDP port, and only while at least one phone is paired.
+- **The tunnel leads to one place.** Inside it there is a single address, `10.177.17.1`, port 80, which is the app. The phone's profile routes only that address, so the rest of the phone's traffic is untouched.
+- **Tunnel traffic is never trusted as the computer itself.** It arrives on its own listener and can only ever be a paired device: it can play, but not install models, add phones or change settings.
+- **Removing a phone removes its key.** After that it cannot reach the computer at all. The phone's private key is generated for the QR code and not kept.
+- **Away from home** is a switch. The app asks your router (UPnP, then NAT-PMP) to forward the tunnel's UDP port and gives the phone a second, *Away* profile with your home's public address. If the router won't do it, forward the port yourself and enter your address or a dynamic-DNS name. WireGuard does not answer packets that aren't signed by a paired phone, so the open port is silent to everyone else. This cannot work when your provider shares one public address between customers (the app says so when it sees that).
+- **Without WireGuard:** *Pair without it* keeps the simple mode: one camera scan, same Wi-Fi only, plain http.
+
+Carts you keep on the computer appear on the phone.
 
 **Updates.**
 - *The app* checks GitHub Releases, downloads a new version in the background (verified against the hash published with it) and installs it when you quit, or at once from *Restart to update*. On a Mac this needs a signed build (see below); an unsigned one tells you a new version exists and links to the download.
 - *The model list* (`desktop/catalog.json`) is also fetched from this repository once a day, so a new model or a repo that moved doesn't need a new app. That file can only name models. It cannot add engine options, and a model is only ever downloaded when you ask.
-- *The engine* is pinned to one llama.cpp release with a checksum per platform (`desktop/engine.mjs`). It changes only with a new version of the app.
+- *The engine* is pinned to one llama.cpp release with a checksum per platform (`desktop/engine.mjs`), and the WireGuard helper to one wireproxy release (`desktop/tunnel.mjs`). They change only with a new version of the app.
 
 **Models live on disk, outside the browser,** in `~/.cartridge-zone/models`. The Models page lists what is installed and what is available, with resumable, checksummed downloads from Hugging Face. Because nothing has to fit in a browser tab there is a fourth tier, **Studio**, for models like Muse Glimmer 30B; a Studio model is never downloaded unasked. You can add any GGUF repo by name, a `.gguf` file you already have, or point the app at Ollama or LM Studio and use their models from the same list.
 
 **Who can use it.** The app's own page on the computer can do everything. A paired device, or a page served from `localhost` (a developer's game), can chat and start an installed model. Nobody else gets past hello: other sites are refused, the port is closed to the network until phone play is on, and only a hash of each device's token is stored.
 
-**What it talks to.** Hugging Face, for a model you asked for. GitHub, for app updates and the model list. Nothing you type in a game leaves the computer. The window loads its fonts from the app itself, and the browser engine's own background network features are switched off.
+**It measures instead of guessing.** Every reply updates a running tokens-per-second figure for the model that gave it. The Models page shows it per model and says so when the one you are running is too slow to feel like conversation.
 
-**Not built yet:** playing away from home (that needs a relay, and accounts to go with it), syncing your profile between devices, and Intel Macs (llama.cpp publishes no ready-made build for them). On your home network the phone link is plain http.
+**What it talks to.** Hugging Face, for a model you asked for. GitHub, for app updates and the model list. Your own router, if *away from home* is on. Nothing you type in a game leaves the computer. The window loads its fonts from the app itself, and the browser engine's own background network features are switched off.
+
+**Not built yet:** a relay for homes whose provider shares one public address, syncing your profile between devices, and Intel Macs (llama.cpp publishes no ready-made build for them).
 
 ### Running from source
 
@@ -72,7 +87,7 @@ npm run demo:first-run    # the same, starting from the first-run screen with pr
 node station.mjs          # no window: just the local service, at http://127.0.0.1:7717
 ```
 
-`node station.mjs` needs only Node 20 and has no dependencies. If it finds no engine it downloads the pinned build itself into `~/.cartridge-zone/engine`. To use your own llama.cpp, set `CZ_LLAMA_SERVER` to the path of `llama-server`.
+`node station.mjs` needs only Node 20 and has no dependencies. If it finds no engine or WireGuard helper it downloads the pinned builds itself into `~/.cartridge-zone`. To use your own, set `CZ_LLAMA_SERVER` to the path of `llama-server` and `CZ_WIREPROXY` to the path of `wireproxy`.
 
 ### Releasing the desktop app
 
@@ -83,10 +98,10 @@ node station.mjs          # no window: just the local service, at http://127.0.0
 - **Signing** is optional and switched on by repository secrets. Without it the installers work, with a warning on first open (Mac: right-click the app and choose Open, or allow it in System Settings → Privacy & Security; Windows: *More info* → *Run anyway*), and Macs can't update themselves in place.
   - Mac: `MAC_CERTIFICATE_P12_BASE64`, `MAC_CERTIFICATE_PASSWORD` (a Developer ID Application certificate), and `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID` for notarization.
   - Windows: `WINDOWS_CERTIFICATE_PFX_BASE64`, `WINDOWS_CERTIFICATE_PASSWORD`.
-- **To move to a newer llama.cpp:** change `tag`, the file names and the checksums in `desktop/engine.mjs`. Running the workflow by hand with *engine check* ticked starts the bundled engine on each system and prints the devices it finds.
+- **To move to a newer llama.cpp:** change `tag`, the file names and the checksums in `desktop/engine.mjs`. Running the workflow by hand with *engine check* ticked starts the bundled engine on each system and prints the devices it finds, and brings up a real WireGuard tunnel on loopback with the bundled helper (`scripts/check-engine.mjs`, `scripts/check-tunnel.mjs`).
 - `npm run dist` builds the installer for the system you are on, into `desktop/dist/`.
 
-`node test/station.mjs` tests the service against a fake Hugging Face, a fake llama.cpp release and a fake `llama-server`: permissions, pairing by code and by QR link, downloads, the engine fetch, first-run setup, and starting and idling a model.
+`node test/station.mjs` tests the service against a fake Hugging Face, a fake llama.cpp release, a fake `llama-server`, a stand-in for the WireGuard helper and a fake router: permissions, pairing, downloads, the engine fetch, first-run setup, starting and idling a model, WireGuard keys and profiles, what tunnel traffic may do, removing a phone, and port mapping.
 
 ## Build a game for the platform
 
@@ -118,7 +133,7 @@ A game needs one call. Include the SDK and ask for words:
 - `src/wizard.js`: the cart wizard
 - `src/club.js`: coins, the shop, the daily challenge, favourites and challenge links
 - `src/station.js`: the page's side of the desktop app (finding it, pairing, first-run setup, the Models panel, the Developers page)
-- `desktop/station.mjs`: the desktop app's local service. `desktop/catalog.json` (+ `catalog.mjs`): its model list. `desktop/engine.mjs`: the pinned llama.cpp build and how it is fetched. `desktop/hardware.mjs`: what this computer can run. `desktop/qr.mjs`: the pairing QR code. `desktop/main.cjs`: the Electron window, tray and updater. `desktop/fonts/`: the page's fonts, bundled.
+- `desktop/station.mjs`: the desktop app's local service. `desktop/catalog.json` (+ `catalog.mjs`): its model list. `desktop/engine.mjs`: the pinned llama.cpp build and how it is fetched. `desktop/hardware.mjs`: what this computer can run. `desktop/qr.mjs`: QR codes. `desktop/tunnel.mjs`: the phone's WireGuard tunnel (keys, profiles, the pinned helper). `desktop/portmap.mjs`: asking the router for a port (UPnP, NAT-PMP). `desktop/main.cjs`: the Electron window, tray and updater. `desktop/fonts/`: the page's fonts, bundled.
 - `sdk/cartridge.js`: the game SDK
 - `src/carts.js`: the four built-in games and the editor templates, in the same v3 format players use
 - `src/format.js`: cart format v3 sanitising and validation, shared with the shelf Action

@@ -267,6 +267,8 @@ button.sm{min-height:36px;font-size:15px;padding:0 12px}
 .setrow{display:flex;align-items:center;gap:14px;padding:12px 16px;background:var(--p1)}.setrow>div{flex:1}.setrow b{font-weight:600}.setrow select{width:auto;padding:6px 8px}
 .phonec{display:flex;gap:22px;flex-wrap:wrap;align-items:center;padding:18px 20px;border:1px solid var(--line);border-radius:10px;background:var(--p1)}
 .qr{width:168px;height:168px;flex:none;border-radius:10px;overflow:hidden;background:#fff;padding:6px}.qr svg{display:block;width:100%;height:100%}
+.qr.big{width:248px;height:248px}
+.phonec.two{align-items:flex-start;gap:28px}.wgstep{display:grid;gap:10px;justify-items:start;flex:1 1 250px;max-width:340px}
 .qr.off{background:repeating-linear-gradient(45deg,#1b1e27 0 10px,#171a22 10px 20px);display:grid;place-items:center;color:var(--dim);font-size:13px;text-align:center;padding:14px}
 .phonec ol{margin:0;padding-left:20px;display:grid;gap:6px}.phonec .pcode{font:700 24px ui-monospace,Menlo,monospace;letter-spacing:.16em;color:var(--lime)}
 .addr{font:600 14px ui-monospace,Menlo,monospace;color:var(--ink);overflow-wrap:anywhere}
@@ -3665,7 +3667,10 @@ async function stationRefresh(){
   clearTimeout(ST.poll);
   try {
     const j = await stFetch("/cz/models"); ST.models = j.models; ST.tiers = j.tiers; ST.order = j.order; ST.status = j.status; ST.name = j.status.name; ST.note = "";
-    if (ST.level === "admin"){ ST.devices = (await stFetch("/cz/devices")).devices; ST.app = await stFetch("/cz/app"); }
+    if (ST.level === "admin"){
+      const before = ST.devices.length; ST.devices = (await stFetch("/cz/devices")).devices; ST.app = await stFetch("/cz/app");
+      if (ST.pair && ST.devices.length > before){ ST.pair = null; toast(`${ST.devices.at(-1).name} is paired`); }   // the phone finished: put the codes away
+    }
     ST.library = (await stFetch("/cz/library")).items;
     if (S.loaded === "local" && !ST.status.running && !ST.status.starting && !ST.status.idled){ S.loaded = null; S.loadedModel = null; S.engine = null; }   // stopped on the computer (asleep is fine: it wakes on the next line)
     else if (S.loaded === "local" && ST.status.running) S.localModel = ST.status.running.name;
@@ -3676,7 +3681,7 @@ async function stationRefresh(){
   if (!$("#setupDlg").hidden) renderSetup();
   // Redraw the Models page as downloads move, but never under a finger or a half-typed field.
   if ($("#v-console").classList.contains("on") && !ST.down && !document.activeElement?.matches?.("#consoleBody input, #consoleBody select, #consoleBody textarea")) renderConsole();
-  const s = ST.status, busy = s && (s.starting || s.engine || Object.values(s.downloads || {}).some(d => !d.error) || ["engine", "starter", "model", "switch"].includes(s.setup?.phase) || ["checking", "downloading"].includes(ST.app?.update?.state));
+  const s = ST.status, busy = s && (s.starting || s.engine || s.tunnel?.fetch || s.tunnel?.away?.state === "trying" || (ST.pair && ST.pair.expires > Date.now()) || Object.values(s.downloads || {}).some(d => !d.error) || ["engine", "starter", "model", "switch"].includes(s.setup?.phase) || ["checking", "downloading"].includes(ST.app?.update?.state));
   ST.poll = setTimeout(stationRefresh, busy ? 900 : 15000);
 }
 /* The strip along the bottom of the app: what's running, what's downloading, whether a phone can join. */
@@ -3688,7 +3693,7 @@ function stationBar(){
   $("#gpuTxt").textContent = ST.level === "none" ? "Not paired yet" : run ? `${run.name} · ready` : s.starting ? "Starting the model…" : have ? "Model asleep · wakes when you play" : "No model yet";
   const pills = [];
   if (dls.length){ const [k, d] = dls[0], m = ST.models.find(x => x.key === k); pills.push(`<a class="pill hot" href="#console">↓ <b>${esc(m?.name || "Model")}</b>${d.total ? ` ${stPct(d)}%` : ""}${d.rate ? ` · ${fmtRate(d.rate)}` : ""}</a>`); }
-  if (ST.level === "admin") pills.push(`<a class="pill opt" href="#console">Phone play <b>${s.lan?.on ? (s.devices ? `${s.devices} paired` : "on") : "off"}</b></a>`);
+  if (ST.level === "admin") pills.push(`<a class="pill opt" href="#console">Phone play <b>${s.phone ? (s.devices ? `${s.devices} paired` : "on") : "off"}</b></a>`);
   else pills.push(`<span class="pill opt">Playing through <b>${esc(ST.name)}</b></span>`);
   if (ST.app?.update?.state === "ready") pills.push(`<a class="pill hot" href="#" data-st="app:install">Update ready · <b>Restart</b></a>`);
   $("#stBar").innerHTML = pills.join("");
@@ -3766,11 +3771,8 @@ function closeSetup(play){
   if (play){ DB.rt = "local"; save(); if (!/^#?(portal)?$/.test(location.hash)) location.hash = "#portal"; loadRuntime("local"); }
 }
 function setupPhone(){
-  const s = ST.status || {};
-  if (!s.lan?.on) return "";
-  if ((!SU.pair || SU.pair.expires < Date.now() + 20000) && !SU.pairing){ SU.pairing = true; stFetch("/cz/pair/start", {method:"POST"}).then(p => { SU.pair = p; }).catch(() => {}).finally(() => { SU.pairing = false; if (!$("#setupDlg").hidden) renderSetup(); }); }
-  const p = SU.pair;
-  return p?.qr ? `<div class="phonec" style="padding:14px"><div class="qr" style="width:132px;height:132px">${p.qr}</div><div style="flex:1 1 200px"><b>Play on your phone</b><p class="small" style="margin:4px 0 0">Point its camera at this code while it's on the same Wi-Fi. No app to install.</p><p class="small" style="margin:6px 0 0">Or open <span class="addr">${esc(p.urls[0])}</span> and enter <b>${esc(p.code)}</b>.</p></div></div>` : "";
+  if (!(ST.status || {}).phone) return "";
+  return `<div class="phonec" style="padding:14px 16px"><div style="flex:1 1 240px"><b>Play on your phone</b><p class="small" style="margin:4px 0 0">Your phone connects through an encrypted WireGuard tunnel, at home or away. Adding it takes two scans.</p></div><button type="button" class="ghost sm" data-st="su:phone">Add a phone</button></div>`;
 }
 function renderSetup(){
   const el = $("#setupBody"), s = ST.status || {}, su = s.setup || {}, info = SU.info;
@@ -3790,7 +3792,7 @@ function renderSetup(){
         ${quick ? `<div class="small" style="color:var(--ink)">You'll be playing after the first ${starter.gb} GB. A small starter model (${esc(starter.name)}) arrives first, then this one takes over by itself.</div>` : ""}
         ${SU.change ? `<select id="suModel" aria-label="Model">${ST.models.filter(m => m.source === "download" && !m.custom).map(m => `<option value="${esc(m.key)}" ${m.key === pick.key ? "selected" : ""}>${esc(ST.tiers[m.tier]?.name || m.tier)} · ${esc(m.name)} · ${m.gb} GB${m.key === rec.best ? " · recommended" : ""}</option>`).join("")}</select>` : `<a href="#" class="small" data-st="su:change">Choose a different model</a>`}</div>
       <div style="display:grid;gap:12px">
-        ${opt("lan", SU.lan, "Let my phone play through this computer", "Same Wi-Fi only. You pair it by scanning a code.")}
+        ${opt("lan", SU.lan, "Let my phone play through this computer", "Over an encrypted WireGuard tunnel. Only phones you add can connect.")}
         ${info.app.shell ? opt("updates", SU.updates, "Keep Cartridge Zone up to date", "New versions install themselves when you quit.") : ""}
         ${info.app.shell ? opt("autostart", SU.autostart, "Start when I log in", info.app.canAutostart ? "It waits quietly in the tray, so your phone can always play." : "Available in the installed app.", info.app.canAutostart) : ""}
       </div>
@@ -3819,6 +3821,8 @@ function renderSetup(){
 }
 
 /* ---------- the Models page ---------- */
+/* Below this many tokens a second a reply stops feeling like conversation. Measured from real replies, not guessed. */
+const SLOW = 8;
 function stationRow(m){
   const admin = ST.level === "admin", d = m.download, busy = !!ST.status?.starting, best = ST.info?.recommend?.best === m.key && !m.installed, k = esc(m.key);
   const acts = m.running ? `<span class="pill hot">● Running</span>${admin ? `<button type="button" class="ghost sm" data-st="stop">Stop</button>` : ""}`
@@ -3827,7 +3831,7 @@ function stationRow(m){
     : m.installed ? `<button type="button" class="go sm" data-st="run:${k}" ${busy ? "disabled" : ""}>Start</button>${admin && m.source === "download" ? `<button type="button" class="ghost sm" data-st="remove:${k}">Remove</button>` : ""}`
     : admin ? `<button type="button" class="${best ? "go" : "ghost"} sm" data-st="install:${k}">${d?.error && d.done ? "Resume" : "Install"}${m.gb ? ` · ${m.gb} GB` : ""}</button>${m.custom ? `<button type="button" class="ghost sm" data-st="remove:${k}">Forget</button>` : ""}` : "";
   return `<div class="srow ${m.running ? "on" : ""}">${tierPill(m.tier)}<div class="mi"><b>${esc(m.name)}</b>${best ? '<span class="rec">Best for this computer</span>' : ""}${m.source === "server" ? '<span class="tag" style="margin-left:8px">Your server</span>' : ""}
-    <div class="small">${esc(m.by)}${m.gb ? ` · ${m.gb} GB` : ""}${m.note ? " · " + esc(m.note) : ""}</div>${d && !d.error ? dlBar(d) : ""}${d?.error ? `<div class="small dn" role="alert" style="margin-top:6px">${esc(d.error)}</div>` : ""}</div><div class="acts">${acts}</div></div>`;
+    <div class="small">${esc(m.by)}${m.gb ? ` · ${m.gb} GB` : ""}${m.tps ? ` · <b style="color:${m.tps < SLOW ? "var(--amber)" : "var(--ink)"}">${Math.round(m.tps)} tokens a second</b> on this computer` : ""}${m.note ? " · " + esc(m.note) : ""}</div>${d && !d.error ? dlBar(d) : ""}${d?.error ? `<div class="small dn" role="alert" style="margin-top:6px">${esc(d.error)}</div>` : ""}</div><div class="acts">${acts}</div></div>`;
 }
 function stationPanel(){
   if (MOCK) return "";
@@ -3835,10 +3839,12 @@ function stationPanel(){
   if (ST.level === "none") return `<div class="sthero" style="margin-bottom:18px"><span class="pulse"></span><div class="swho"><div class="stk">Not paired</div><div class="stn">${esc(ST.name)}</div><div class="small">This device hasn't been paired with that computer yet.</div></div><div class="row"><button type="button" class="go sm" data-st="pair">Pair this device</button>${stSame() ? "" : `<button type="button" class="ghost sm" data-st="forget">Forget it</button>`}</div></div>`;
   const admin = ST.level === "admin", s = ST.status || {}, run = s.running, a = ST.app || {}, u = a.update || {}, pr = ST.pair && ST.pair.expires > Date.now() ? ST.pair : null;
   const list = [...ST.models].sort((x, y) => ST.order.indexOf(x.tier) - ST.order.indexOf(y.tier)), mine = list.filter(m => m.installed || m.download), rest = admin ? list.filter(m => !m.installed && !m.download) : [];
+  const runAt = run ? list.findIndex(m => m.key === run.key) : -1, slower = runAt > 0 ? list.slice(0, runAt).reverse().find(m => m.source === "download" && m.tier !== list[runAt].tier) || list[runAt - 1] : null;
   const have = list.some(m => m.installed), idle = a.idleMin ? ` It frees its memory after ${a.idleMin >= 60 ? a.idleMin / 60 + " h" : a.idleMin + " minutes"} without a game.` : "";
   const hero = `<div class="sthero ${run ? "on" : ""}"><span class="pulse"></span><div class="swho"><div class="stk">${run ? "Now running" : s.starting ? "Starting" : admin ? "This computer" : esc(ST.name)}</div>
       <div class="stn">${run ? esc(run.name) : s.starting ? "Loading into memory…" : have ? "Asleep" : "No model yet"}</div>
       <div class="small">${run ? (admin ? `On this computer, outside the browser. Shared by this window, any browser here, and paired phones.${run.kind === "llama" ? idle : ""}` : `On ${esc(ST.name)}. Nothing is downloaded to this device.`) : have ? "It wakes by itself when a game asks for a line." : admin ? "One press picks the right model for this computer, downloads it and starts it." : `Finish setting up on ${esc(ST.name)} first.`}${s.waiting > 1 ? ` ${s.waiting} requests are waiting their turn.` : ""}${s.mock ? " <b>Demo backend:</b> replies are scripted." : ""}</div>
+      ${run && s.tps && s.tps < SLOW && slower ? `<div class="small" style="margin-top:6px;color:var(--amber)">${esc(run.name)} manages about ${Math.round(s.tps)} tokens a second here, which makes characters slow to answer. ${esc(slower.name)} will feel quicker.${slower.installed ? "" : admin ? " It's in the list below." : ""}</div>` : ""}
       ${s.error && !run ? `<div class="small dn" role="alert" style="margin-top:6px">${esc(s.error)}</div>` : ""}${ST.note ? `<div class="small dn" role="alert" style="margin-top:6px">${esc(ST.note)}</div>` : ""}</div>
     <div class="row">${run && admin ? `<button type="button" class="ghost sm" data-st="stop">Stop</button>` : ""}${!have && admin ? `<button type="button" class="go" data-st="setup">Set up this computer</button>` : ""}</div></div>`;
   const hw = admin && ST.info ? `<p class="small" style="margin:10px 2px 0">This computer: <b style="color:var(--ink)">${esc(ST.info.hardware.summary)}</b>. ${esc(ST.info.recommend.why)}</p>` : "";
@@ -3850,16 +3856,37 @@ function stationPanel(){
       <div class="setrow"><div><b>Start when I log in</b><div class="small">${a.canAutostart ? "The app waits in the tray, so your phone can play without you touching this computer." : "Available in the installed app."}</div></div>${tog("autostart", a.autostart, a.canAutostart)}</div>` : ""}
       <div class="setrow"><div><b>Free the model's memory when idle</b><div class="small">The next game wakes it again in a few seconds.</div></div><select data-stsel="idle" aria-label="Free memory after">${[[10, "After 10 minutes"], [20, "After 20 minutes"], [60, "After an hour"], [0, "Never"]].map(([v, t]) => `<option value="${v}" ${a.idleMin === v ? "selected" : ""}>${t}</option>`).join("")}</select></div>
       <div class="setrow"><div><b>Carts on this computer</b><div class="small">${(n => `${n} ${n === 1 ? "cart" : "carts"}`)(ST.library.filter(x => x.kind === "cart").length)} in the library. Paired phones see them too.</div></div><button type="button" class="ghost sm" data-st="sync">Save my carts here</button></div></div>`;
-  const phone = !admin ? "" : `<div class="sech">Play on your phone <span>Same Wi-Fi. Your phone shows the game; this computer does the thinking.</span></div>
-    <div class="phonec">${pr?.qr ? `<div class="qr">${pr.qr}</div>` : `<div class="qr off">${s.lan?.on ? "Press Add a phone for a code to scan" : "Phone play is off"}</div>`}
+  const tn = s.tunnel || {}, aw = tn.away || {}, wg = pr?.wg, prof = wg?.profiles.find(x => x.where === ST.where) || wg?.profiles[0];
+  const steps = !pr ? `<div class="qr off">${s.phone ? "Press Add a phone" : "Phone play is off"}</div>
       <div style="flex:1 1 280px;display:grid;gap:10px">
-        ${pr?.qr ? `<ol><li>Point your phone's camera at the code.</li><li>Open the link it shows.</li><li>That's it. The phone is paired and ready to play.</li></ol><p class="small" style="margin:0">No camera? Open <span class="addr">${esc(pr.urls[0])}</span> and enter <span class="pcode">${esc(pr.code)}</span><br>The code works once and expires in five minutes.</p>`
-          : pr ? `<p class="dn" style="margin:0">This computer isn't on a network a phone can reach. Connect it to Wi-Fi and try again.</p>`
-          : `<p style="margin:0">Scan one code and your phone becomes a second screen for every game here. No app to install on it.</p>`}
-        <div class="row"><button type="button" class="go sm" data-st="paircode">${pr ? "New code" : "Add a phone"}</button>${s.lan?.on ? `<button type="button" class="ghost sm" data-st="lan:off">Turn phone play off</button>` : ""}</div>
-        <p class="small" style="margin:0">${s.lan?.on ? "Phone play is on. " : ""}On your home network this is plain http: fine at home, not for a café's Wi-Fi.</p>
-      </div></div>
-    ${ST.devices.length ? `<div class="srows" style="margin-top:10px">${ST.devices.map(d => `<div class="setrow"><div><b>${esc(d.name)}</b><div class="small">Paired ${new Date(d.at).toLocaleDateString()} · last seen ${new Date(d.last).toLocaleString()}</div></div><button type="button" class="ghost sm" data-st="unpair:${esc(d.id)}">Remove</button></div>`).join("")}</div>` : ""}`;
+        <p style="margin:0">Your phone becomes a second screen for every game here. It connects through a <b>WireGuard</b> tunnel: everything is encrypted, and only phones you add can reach this computer.</p>
+        <div class="row"><button type="button" class="go sm" data-st="paircode:wg">Add a phone</button>${s.phone ? `<button type="button" class="ghost sm" data-st="phone:off">Turn phone play off</button>` : ""}</div>
+        <p class="small" style="margin:0">The phone needs the free WireGuard app. <a href="#" data-st="paircode:wifi">Pair without it</a> (same Wi-Fi only, not encrypted).</p></div>`
+    : wg ? `<div class="wgstep"><div class="stk">Step 1 · in the WireGuard app</div>${prof ? `<div class="qr big">${prof.qr}</div>` : `<div class="qr big off">This computer isn't on a network a phone can reach.</div>`}
+        ${wg.profiles.length > 1 ? `<div class="row" role="group" aria-label="Where the phone will be">${wg.profiles.map(x => `<button type="button" class="${x === prof ? "go" : "ghost"} sm" data-st="where:${x.where}">${x.where === "home" ? "At home" : "Away from home"}</button>`).join("")}</div>` : ""}
+        <p class="small" style="margin:0">Tap <b>+</b>, then <b>Create from QR code</b>, scan this and switch the tunnel on.${prof ? ` It connects to <span class="addr">${esc(prof.endpoint)}</span>${prof.where === "home" ? ", which works on your home Wi-Fi" : ", which works from anywhere"}.` : ""}${wg.profiles.length > 1 ? " You can add both and switch between them in the app." : ""}</p></div>
+      <div class="wgstep"><div class="stk">Step 2 · with the phone's camera</div><div class="qr">${pr.qr}</div>
+        <p class="small" style="margin:0">Open the link it shows. The phone is paired and ready to play.<br>No camera? Open <span class="addr">${esc(wg.url)}</span> and enter <span class="pcode" style="font-size:16px">${esc(pr.code)}</span></p>
+        ${wg.error || tn.error ? `<p class="small dn" role="alert" style="margin:0">${esc(wg.error || tn.error)}</p>` : tn.fetch ? `<p class="small" style="margin:0">Getting the WireGuard helper…</p>` : ""}
+        <div class="row"><button type="button" class="ghost sm" data-st="paircode:wg">New codes</button><button type="button" class="ghost sm" data-st="pairdone">Done</button></div>
+        <p class="small" style="margin:0">These codes carry this phone's key. They work once and expire in fifteen minutes.</p></div>`
+    : `${pr.qr ? `<div class="qr">${pr.qr}</div>` : `<div class="qr off">No network</div>`}
+      <div style="flex:1 1 280px;display:grid;gap:10px">
+        ${pr.qr ? `<ol><li>Point your phone's camera at the code.</li><li>Open the link it shows.</li><li>That's it. The phone is paired and ready to play.</li></ol><p class="small" style="margin:0">No camera? Open <span class="addr">${esc(pr.urls[0])}</span> and enter <span class="pcode">${esc(pr.code)}</span><br>The code works once and expires in five minutes.</p>`
+          : `<p class="dn" style="margin:0">This computer isn't on a network a phone can reach. Connect it to Wi-Fi and try again.</p>`}
+        <div class="row"><button type="button" class="ghost sm" data-st="paircode:wifi">New code</button><button type="button" class="ghost sm" data-st="pairdone">Done</button></div>
+        <p class="small" style="margin:0">Without WireGuard this is plain http on your home network: fine at home, not for a café's Wi-Fi.</p></div>`;
+  const awayText = !aw.on ? "Off. Your phone plays while it is on your home Wi-Fi."
+    : aw.state === "trying" ? "Asking your router to open the tunnel's port…"
+    : aw.state === "open" ? `On. Phones reach this computer at <span class="addr">${esc(aw.address)}</span>${aw.via === "manual" ? "" : `, opened by your router (${aw.via === "natpmp" ? "NAT-PMP" : "UPnP"})`}. Add the phone again to give it the Away profile.`
+    : esc(aw.error || "");
+  const phone = !admin ? "" : `<div class="sech">Play on your phone <span>Your phone shows the game; this computer does the thinking.</span></div>
+    <div class="phonec ${wg ? "two" : ""}">${steps}</div>
+    ${tn.on ? `<div class="srows" style="margin-top:10px">
+      <div class="setrow"><div><b>Play away from home</b><div class="small ${aw.on && aw.state === "failed" ? "dn" : ""}">${awayText}</div>
+        ${aw.on ? `<form data-stform="host" class="row" style="margin-top:8px"><input name="host" value="${esc(tn.host || "")}" placeholder="Or your home's address, e.g. myhome.duckdns.org" aria-label="Home address" style="flex:1 1 240px;min-width:0"><button class="ghost sm">Save</button></form><div class="small" style="margin-top:4px">Only UDP port ${tn.port} is opened, and WireGuard stays silent to anyone without a paired phone's key. If your home's address changes, use a dynamic-DNS name here.</div>` : ""}</div>
+        <button type="button" class="sw ${aw.on ? "on" : ""}" role="switch" aria-checked="${!!aw.on}" aria-label="Play away from home" data-st="away:${aw.on ? "off" : "on"}"></button></div></div>` : ""}
+    ${ST.devices.length ? `<div class="srows" style="margin-top:10px">${ST.devices.map(d => `<div class="setrow"><div><b>${esc(d.name)}</b><span class="tag" style="margin-left:8px">${d.via === "wireguard" ? "WireGuard" : "Wi-Fi, no tunnel"}</span><div class="small">Paired ${new Date(d.at).toLocaleDateString()} · last seen ${new Date(d.last).toLocaleString()}</div></div><button type="button" class="ghost sm" data-st="unpair:${esc(d.id)}">Remove</button></div>`).join("")}</div>` : ""}`;
   return `<div style="margin-bottom:8px">${hero}${hw}
     ${mine.length ? `<div class="sech">${admin ? "Installed" : "Models on " + esc(ST.name)}</div><div class="srows">${mine.map(stationRow).join("")}</div>` : ""}
     ${rest.length ? `<div class="sech">Available <span>Downloads resume if they're interrupted, and every file is checked.</span></div><div class="srows">${rest.map(stationRow).join("")}</div>` : ""}
@@ -3935,9 +3962,10 @@ async function stationClick(t){
       if (arg === "change"){ SU.change = true; }
       else if (arg === "lan" || arg === "updates" || arg === "autostart"){ SU[arg] = !SU[arg]; }
       else if (arg === "close") return closeSetup(false);
+      else if (arg === "phone"){ closeSetup(false); location.hash = "#console"; return stationClick({dataset:{st:"paircode:wg"}}); }
       else if (arg === "play") return closeSetup(true);
       else if (arg === "skip"){ await stFetch("/cz/setup", {body:{skip:true}}); closeSetup(false); location.hash = "#console"; return stationRefresh(); }
-      else if (arg === "go"){ t.disabled = true; SU.err = ""; try { await stFetch("/cz/setup", {body:{model:SU.model || undefined, lan:SU.lan, updates:SU.updates, ...(SU.info?.app.canAutostart ? {autostart:SU.autostart} : {})}}); } catch (e) { SU.err = e.message; } await stationRefresh(); }
+      else if (arg === "go"){ t.disabled = true; SU.err = ""; try { await stFetch("/cz/setup", {body:{model:SU.model || undefined, phone:SU.lan, updates:SU.updates, ...(SU.info?.app.canAutostart ? {autostart:SU.autostart} : {})}}); } catch (e) { SU.err = e.message; } await stationRefresh(); }
       return renderSetup();
     }
     if (act === "setup") return openSetup();
@@ -3951,7 +3979,11 @@ async function stationClick(t){
     else if (act === "stop") await stFetch("/cz/stop", {method:"POST"});
     else if (act === "run"){ t.disabled = true; t.textContent = "Starting…"; DB.rt = "local"; save(); await stFetch("/cz/run", {body:{key:arg}}); S.loaded = S.loaded === "local" ? null : S.loaded; await stationRefresh(); await loadRuntime("local"); }
     else if (act === "lan"){ await stFetch("/cz/lan", {body:{on:arg === "on"}}); ST.pair = null; }
-    else if (act === "paircode"){ ST.pair = await stFetch("/cz/pair/start", {body:{lan:true}}); }
+    else if (act === "paircode"){ ST.pair = await stFetch("/cz/pair/start", {body:arg === "wifi" ? {via:"wifi", lan:true} : {via:"wireguard"}}); }
+    else if (act === "pairdone") ST.pair = null;
+    else if (act === "where") ST.where = arg;
+    else if (act === "away"){ ST.pair = null; await stFetch("/cz/tunnel", {body:{away:arg === "on"}}); }
+    else if (act === "phone"){ ST.pair = null; await stFetch("/cz/tunnel", {body:{on:false}}); await stFetch("/cz/lan", {body:{on:false}}); }
     else if (act === "unpair") await stFetch("/cz/devices/" + encodeURIComponent(arg), {method:"DELETE"});
     else if (act === "app"){ const [k, v] = arg.split(":"); ST.app = await stFetch("/cz/app", {body:k === "install" ? {install:true} : k === "check" ? {check:true} : {[k]:v === "on"}}); if (k === "install") toast("Restarting to update…"); if (k === "check") toast("Checking for updates…"); }
   } catch (e) { toast(e.message); }
@@ -3975,7 +4007,8 @@ document.addEventListener("submit", async e => {
     return;
   }
   try {
-    if (f.dataset.stform === "add"){ const repo = f.repo.value.trim(); if (!repo) return; await stFetch("/cz/models/add", {body:{repo}}); toast("Added. Press Install on its row."); }
+    if (f.dataset.stform === "host"){ await stFetch("/cz/tunnel", {body:{host:f.host.value}}); ST.pair = null; toast(f.host.value.trim() ? "Saved. Add the phone again to give it this address." : "Cleared"); }
+    else if (f.dataset.stform === "add"){ const repo = f.repo.value.trim(); if (!repo) return; await stFetch("/cz/models/add", {body:{repo}}); toast("Added. Press Install on its row."); }
     else { const j = await stFetch("/cz/server", {body:{url:f.url.value.trim()}}); toast(j.models?.length ? `Found ${j.models.length} models on that server` : "Server removed"); }
   } catch (err) { toast(err.message); }
   document.activeElement?.blur?.(); await stationRefresh(); renderConsole();

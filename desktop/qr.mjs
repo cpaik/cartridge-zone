@@ -1,9 +1,11 @@
-/* A small QR code encoder: byte mode, error correction level M, versions 1 to 10 (up to 213 bytes).
-   Enough for a pairing link. No dependencies. qrMatrix(text) -> array of rows of booleans; qrSvg(text) -> an <svg> string. */
-const TOTAL = [0, 26, 44, 70, 100, 134, 172, 196, 242, 292, 346];        // codewords per version
-const EC = [0, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26];                   // error correction codewords per block, level M
-const BLOCKS = [0, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5];                         // blocks, level M
-const ALIGN = [[], [], [6, 18], [6, 22], [6, 26], [6, 30], [6, 34], [6, 22, 38], [6, 24, 42], [6, 26, 46], [6, 28, 50]];
+/* A small QR code encoder: byte mode, error correction level M, versions 1 to 20 (up to 666 bytes).
+   Enough for a pairing link or a WireGuard profile. No dependencies. qrMatrix(text) -> array of rows of booleans; qrSvg(text) -> an <svg> string. */
+const TOTAL = [0, 26, 44, 70, 100, 134, 172, 196, 242, 292, 346, 404, 466, 532, 581, 655, 733, 815, 901, 991, 1085];   // codewords per version
+const EC = [0, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26, 30, 22, 22, 24, 24, 28, 28, 26, 26, 26];                        // error correction codewords per block, level M
+const BLOCKS = [0, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5, 5, 8, 9, 9, 10, 10, 11, 13, 14, 16];                                   // blocks, level M
+const ALIGN = [[], [], [6, 18], [6, 22], [6, 26], [6, 30], [6, 34], [6, 22, 38], [6, 24, 42], [6, 26, 46], [6, 28, 50],
+  [6, 30, 54], [6, 32, 58], [6, 34, 62], [6, 26, 46, 66], [6, 26, 48, 70], [6, 26, 50, 74], [6, 30, 54, 78], [6, 30, 56, 82], [6, 30, 58, 86], [6, 34, 62, 90]];
+const MAXV = 20;
 
 function gfMul(x, y){ let z = 0; for (let i = 7; i >= 0; i--){ z = (z << 1) ^ ((z >>> 7) * 0x11d); z ^= ((y >>> i) & 1) * x; } return z; }
 function rsDivisor(degree){
@@ -24,7 +26,7 @@ function rsRemainder(data, divisor){
 export function qrMatrix(text){
   const bytes = [...new TextEncoder().encode(String(text))];
   let ver = 0;
-  for (let v = 1; v <= 10; v++){ if (bytes.length * 8 + 4 + (v < 10 ? 8 : 16) <= (TOTAL[v] - EC[v] * BLOCKS[v]) * 8){ ver = v; break; } }
+  for (let v = 1; v <= MAXV; v++){ if (bytes.length * 8 + 4 + (v < 10 ? 8 : 16) <= (TOTAL[v] - EC[v] * BLOCKS[v]) * 8){ ver = v; break; } }
   if (!ver) throw new Error("Too long for a QR code.");
   const dataLen = TOTAL[ver] - EC[ver] * BLOCKS[ver];
 

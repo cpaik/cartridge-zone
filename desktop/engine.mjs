@@ -66,32 +66,39 @@ const run = (cmd, args) => new Promise((res, rej) => {
 /* Of everything a llama.cpp release ships, the app needs the server, the libraries it loads, and the licence. */
 const keep = (name, platform) => name === engineName(platform) || /^LICENSE/i.test(name) || (/\.(dll|dylib)$|\.so(\.[\d.]+)?$/i.test(name) && (!/-impl\./.test(name) || /server-impl\./.test(name)));
 
-/* Download the pinned build for a platform, check it, and unpack it into `dest`. Returns {bin, dir}. */
-export async function fetchEngine(dest, {platform = process.platform, arch = process.arch, base = process.env.CZ_ENGINE_BASE || ENGINE.base, pin = ENGINE, onProgress, signal} = {}){
-  const b = pin.builds[`${platform}-${arch}`];
-  if (!b) throw new Error(`There is no ready-made llama.cpp build for ${platform} ${arch}. Install llama.cpp yourself and set CZ_LLAMA_SERVER to the path of llama-server.`);
+/* Download one file of a pinned release, check it against its sha256, and unpack it into `dest`.
+   `keep(name)` says which top-level entries the app needs; `must` is the file that has to be there afterwards. */
+export async function fetchRelease(dest, {url, file, sha256, keep: wanted, must, what = "download", meta = {}, onProgress, signal}){
   await fsp.mkdir(path.dirname(dest), {recursive: true});
-  const archive = dest + "." + b.file.split(".").pop() + ".download", tmp = dest + ".unpack";
+  const archive = dest + "." + file.split(".").pop() + ".download", tmp = dest + ".unpack";
   try {
     let r;
-    try { r = await fetch(`${base}/${pin.tag}/${b.file}`, {signal}); } catch (e) { throw new Error(`Couldn't download the model engine (llama.cpp ${pin.tag}). Check your connection.`); }
-    if (!r.ok) throw new Error(`Couldn't download the model engine: the server answered ${r.status}.`);
+    try { r = await fetch(url, {signal}); } catch (e) { throw new Error(`Couldn't download ${what}. Check your connection.`); }
+    if (!r.ok) throw new Error(`Couldn't download ${what}: the server answered ${r.status}.`);
     const total = +r.headers.get("content-length") || 0, hash = crypto.createHash("sha256"), out = fs.createWriteStream(archive);
     let done = 0;
     try { for await (const c of r.body){ hash.update(c); done += c.length; onProgress?.(done, total); if (!out.write(c)) await once(out, "drain"); } }
     finally { await new Promise(res => out.end(res)); }
-    if (hash.digest("hex") !== b.sha256) throw new Error("The model engine download didn't match its checksum, so it was thrown away. Try again.");
+    if (hash.digest("hex") !== sha256) throw new Error(`The download of ${what} didn't match its checksum, so it was thrown away. Try again.`);
     await fsp.rm(tmp, {recursive: true, force: true}); await fsp.mkdir(tmp, {recursive: true});
-    if (b.file.endsWith(".zip")) await unzip(archive, tmp); else await run("tar", ["-xzf", archive, "-C", tmp]);
-    // tar releases wrap everything in one folder; zip releases don't
+    if (file.endsWith(".zip")) await unzip(archive, tmp); else await run("tar", ["-xzf", archive, "-C", tmp]);
+    // some releases wrap everything in one folder, some don't
     let src = tmp; const top = await fsp.readdir(tmp);
     if (top.length === 1 && (await fsp.stat(path.join(tmp, top[0]))).isDirectory()) src = path.join(tmp, top[0]);
-    for (const name of await fsp.readdir(src)) if (!keep(name, platform)) await fsp.rm(path.join(src, name), {recursive: true, force: true});
-    if (!fs.existsSync(path.join(src, engineName(platform)))) throw new Error("The model engine download didn't contain llama-server.");
-    await fsp.writeFile(path.join(src, "engine.json"), JSON.stringify({tag: pin.tag, file: b.file, sha256: b.sha256}));
+    for (const name of await fsp.readdir(src)) if (!wanted(name)) await fsp.rm(path.join(src, name), {recursive: true, force: true});
+    if (!fs.existsSync(path.join(src, must))) throw new Error(`The download of ${what} didn't contain ${must}.`);
+    await fsp.writeFile(path.join(src, "engine.json"), JSON.stringify({...meta, file, sha256}));
     await fsp.rm(dest, {recursive: true, force: true}); await fsp.rename(src, dest);
-    return {bin: path.join(dest, engineName(platform)), dir: dest};
+    return {bin: path.join(dest, must), dir: dest};
   } finally {
     await fsp.rm(archive, {force: true}); await fsp.rm(tmp, {recursive: true, force: true});
   }
+}
+
+/* Download the pinned llama.cpp build for a platform, check it, and unpack it into `dest`. Returns {bin, dir}. */
+export async function fetchEngine(dest, {platform = process.platform, arch = process.arch, base = process.env.CZ_ENGINE_BASE || ENGINE.base, pin = ENGINE, onProgress, signal} = {}){
+  const b = pin.builds[`${platform}-${arch}`];
+  if (!b) throw new Error(`There is no ready-made llama.cpp build for ${platform} ${arch}. Install llama.cpp yourself and set CZ_LLAMA_SERVER to the path of llama-server.`);
+  return fetchRelease(dest, {url: `${base}/${pin.tag}/${b.file}`, file: b.file, sha256: b.sha256, keep: name => keep(name, platform), must: engineName(platform),
+    what: `the model engine (llama.cpp ${pin.tag})`, meta: {tag: pin.tag}, onProgress, signal});
 }

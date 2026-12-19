@@ -13,14 +13,18 @@
      play   a paired device (bearer token), or a page served from localhost on this computer (a developer's game).
             Chat, model list, start an installed model, read the library.
      none   everyone else. May say hello and offer a pairing code.
-   It talks to three places and no others: Hugging Face, to download a model the player agreed to; GitHub, for the
-   model engine when the app wasn't installed with one, and for a newer list of models. Nothing a player types leaves. */
+   A phone reaches it through a WireGuard tunnel (see tunnel.mjs): what arrives that way comes in on a listener of its
+   own and is never admin, whatever it claims.
+   It talks to these places and no others: Hugging Face, to download a model the player agreed to; GitHub, for the
+   model engine and the WireGuard helper when the app wasn't installed with them, and for a newer list of models; and,
+   if "away from home" is on, the home router, to ask for one port. Nothing a player types leaves. */
 import http from "node:http";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import net from "node:net";
+import dgram from "node:dgram";
 import crypto from "node:crypto";
 import {once} from "node:events";
 import {spawn} from "node:child_process";
@@ -29,8 +33,10 @@ import {CATALOG, CATALOG_VERSION, CATALOG_URL, TIERS, TIER_ORDER, tierForName, c
 import {ENGINE, findEngine, fetchEngine} from "./engine.mjs";
 import {detectHardware, describeHardware, recommend} from "./hardware.mjs";
 import {qrSvg} from "./qr.mjs";
+import {TUNNEL, HOST as TUN_HOST, TUNNEL_URL, findTunnel, fetchTunnel, wgKeys, wgPreshared, isKey, freeAddress, serverConf, phoneConf, cleanEndpoint} from "./tunnel.mjs";
+import {openPort, isPublicIp} from "./portmap.mjs";
 
-export const VERSION = "0.2.0";
+export const VERSION = "0.3.0";
 export {CATALOG_URL};
 export const DEFAULT_PORT = 7717;
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -111,13 +117,16 @@ export async function createStation(opts = {}){
   const modelsDir = path.join(home, "models"), libDir = path.join(home, "library"), cfgFile = path.join(home, "station.json");
   await fsp.mkdir(modelsDir, {recursive: true}); await fsp.mkdir(libDir, {recursive: true});
 
-  const cfg = {name: os.hostname().replace(/\.local$/, "") || "This computer", devices: [], lan: false, server: null, custom: [], tiers: {}, last: "", setup: {done: false}, idleMin: 20, updates: true};
-  try { Object.assign(cfg, JSON.parse(await fsp.readFile(cfgFile, "utf8"))); } catch {}
+  const cfg = {name: os.hostname().replace(/\.local$/, "") || "This computer", devices: [], lan: false, server: null, custom: [], tiers: {}, last: "", setup: {done: false}, idleMin: 20, updates: true, speeds: {},
+    tunnel: {on: false, port: 0, privateKey: "", publicKey: "", host: "", away: false, peers: []}};
+  try { const saved = JSON.parse(await fsp.readFile(cfgFile, "utf8")); Object.assign(cfg, saved, {tunnel: {...cfg.tunnel, ...saved.tunnel}, speeds: {...saved.speeds}}); } catch {}
+  if (!Array.isArray(cfg.tunnel.peers)) cfg.tunnel.peers = [];
   let writing = Promise.resolve();
   const saveCfg = () => (writing = writing.then(async () => { const tmp = cfgFile + ".tmp"; await fsp.writeFile(tmp, JSON.stringify(cfg, null, 2), {mode: 0o600}); await fsp.rename(tmp, cfgFile); }).catch(e => console.error("station: couldn't save settings", e)));
 
   const st = {running: null, starting: null, startP: null, downloads: {}, aborts: {}, jobs: {}, pair: null, queue: Promise.resolve(), waiting: 0, error: "", external: [], externalAt: 0, mockN: 0,
-    lastUse: Date.now(), engine: null, engineP: null, hw: null, remote: null, setup: {phase: "", pick: "", starter: "", error: ""},
+    lastUse: Date.now(), engine: null, engineP: null, hw: null, remote: null,
+    tunnel: {running: false, error: "", fetch: null}, tunnelP: null, away: {state: "off", address: "", via: "", error: ""}, setup: {phase: "", pick: "", starter: "", error: ""},
     mockHave: new Set(opts.mockFresh ? [] : CATALOG.map(m => m.key))};
   const timers = [];
   let port = 0;
@@ -162,11 +171,11 @@ export async function createStation(opts = {}){
     for (const m of catalog()){
       const inst = await installed(m.key);
       out.push({key: m.key, tier: m.tier, name: m.name, by: m.by, note: m.note || "", repo: m.repo || "", custom: !!m.custom, source: "download", gb: inst?.size ? +(inst.size / 1e9).toFixed(1) : m.gb || 0,
-        installed: !!inst, running: st.running?.key === m.key, starting: st.starting?.key === m.key, download: st.downloads[m.key] || null});
+        installed: !!inst, running: st.running?.key === m.key, starting: st.starting?.key === m.key, download: st.downloads[m.key] || null, tps: cfg.speeds[m.key] || 0});
     }
     for (const id of st.external){
       const key = "ext:" + id;
-      out.push({key, tier: cfg.tiers[key] || tierForName(id), name: id, by: "your own server", note: "", repo: "", custom: false, source: "server", gb: 0, installed: true, running: st.running?.key === key, starting: st.starting?.key === key, download: null});
+      out.push({key, tier: cfg.tiers[key] || tierForName(id), name: id, by: "your own server", note: "", repo: "", custom: false, source: "server", gb: 0, installed: true, running: st.running?.key === key, starting: st.starting?.key === key, download: null, tps: cfg.speeds[key] || 0});
     }
     return out;
   }
@@ -360,6 +369,14 @@ export async function createStation(opts = {}){
     st.queue = turn.catch(() => {});
     return turn.finally(() => { st.waiting--; });
   }
+  /* How fast each model really is on this computer, from the replies it has given: a running average of tokens per second.
+     The Models page shows it, and says so when a model is too slow to be pleasant. */
+  let speedSaved = 0;
+  function noteSpeed(run, tps, tokens, exact){
+    if (!(tps > 0) || (!exact && tokens < 16)) return;   // without the engine's own timing, a few words say little about speed
+    const old = cfg.speeds[run.key]; cfg.speeds[run.key] = +(old ? old * 0.7 + tps * 0.3 : tps).toFixed(1);
+    if (Date.now() - speedSaved > 60000){ speedSaved = Date.now(); saveCfg(); }
+  }
   const speedOf = (tokens, t0, first) => { const s = Math.max(0.05, (Date.now() - (first || t0)) / 1000); return +(tokens / s).toFixed(1); };
   async function upstream(body, signal){
     await ensureRunning();
@@ -376,7 +393,7 @@ export async function createStation(opts = {}){
     const t0 = Date.now(), u = await upstream({...body, stream: false}, signal);
     if (u.mock !== undefined) return {id: "cz-mock", object: "chat.completion", created: Math.floor(t0 / 1000), model: u.run.model, choices: [{index: 0, message: {role: "assistant", content: u.mock}, finish_reason: "stop"}], usage: {prompt_tokens: 0, completion_tokens: u.mock.split(/\s+/).length, extra: {decode_tokens_per_s: 60}}};
     const j = await u.r.json();
-    if (j.usage) j.usage.extra = {decode_tokens_per_s: j.timings?.predicted_per_second || speedOf(j.usage.completion_tokens || 0, t0), ...j.usage.extra};
+    if (j.usage){ j.usage.extra = {decode_tokens_per_s: j.timings?.predicted_per_second || speedOf(j.usage.completion_tokens || 0, t0), ...j.usage.extra}; noteSpeed(u.run, j.usage.extra.decode_tokens_per_s, j.usage.completion_tokens || 0, !!j.timings?.predicted_per_second); }
     return j;
   }
   async function streamTo(res, body, signal){
@@ -405,21 +422,130 @@ export async function createStation(opts = {}){
       }
     }
     if (!sawUsage) send({object: "chat.completion.chunk", choices: [], usage: {completion_tokens: tokens, extra: {decode_tokens_per_s: tps || speedOf(tokens, t0, first)}}});
+    if (u.mock === undefined) noteSpeed(u.run, tps || speedOf(tokens, t0, first), tokens, !!tps);
     res.write("data: [DONE]\n\n"); res.end();
   }
 
   /* ---------- pairing and devices ---------- */
   const lanUrls = () => lanAddresses().map(a => `http://${a}:${port}`);
-  /* A code to type, and a link that carries a longer one-time key for the phone's camera. The key rides in the link's
-     fragment, which browsers never send to a server; the phone's page posts it back here to pair. */
-  function pairStart(){
-    st.pair = {code: String(crypto.randomInt(0, 1e6)).padStart(6, "0"), key: crypto.randomBytes(16).toString("base64url"), expires: Date.now() + 5 * 60000, tries: 0};
-    const urls = cfg.lan ? lanUrls() : [], link = urls[0] ? `${urls[0]}/#pair=${st.pair.key}` : "";
-    return {code: st.pair.code, expires: st.pair.expires, lan: cfg.lan, urls, link, qr: link ? qrSvg(link) : ""};
+  /* ---------- the phone's tunnel ---------- */
+  const tunnelHome = path.join(home, "tunnel", (opts.tunnelPin || TUNNEL).tag), tunnelConf = path.join(home, "tunnel.conf");
+  let tunnelPort = 0, tunnelChild = null, tunnelGen = 0;
+  function tunnelBinNow(){
+    const named = opts.tunnelBin || process.env.CZ_WIREPROXY;
+    return named ? {bin: named} : findTunnel([...(opts.tunnelDirs || []), tunnelHome, path.join(home, "bin")]);
   }
-  async function pair(b, origin){
+  function ensureTunnelBin(){
+    const have = tunnelBinNow(); if (have) return Promise.resolve(have);
+    if (opts.tunnelFetch === false) return Promise.resolve({bin: "wireproxy"});   // whatever is on the PATH
+    if (st.tunnelP) return st.tunnelP;
+    const f = st.tunnel.fetch = {done: 0, total: 0};
+    return st.tunnelP = fetchTunnel(tunnelHome, {base: opts.tunnelBase, pin: opts.tunnelPin, onProgress: (d, t) => { f.done = d; f.total = t; }})
+      .finally(() => { st.tunnel.fetch = null; st.tunnelP = null; });
+  }
+  const udpFree = p => new Promise(res => { const u = dgram.createSocket("udp4"); u.once("error", () => res(0)); u.bind(p, () => { const got = u.address().port; u.close(() => res(got)); }); });
+  async function stopTunnelProc(){
+    const c = tunnelChild; tunnelChild = null; st.tunnel.running = false;
+    if (!c || c.exitCode !== null) return;
+    c.kill();
+    await Promise.race([once(c, "exit"), sleep(3000).then(() => { try { c.kill("SIGKILL"); } catch {} })]);
+  }
+  /* Start this computer's end of the tunnel with the current list of phones. It can't take a new phone while running,
+     so a change restarts it; phones that are connected reconnect by themselves within a few seconds. */
+  async function syncTunnel(){
+    const gen = ++tunnelGen, t = cfg.tunnel;
+    await stopTunnelProc();
+    const n = t.peers.length;   // forget phones that were shown a profile and never finished pairing
+    t.peers = t.peers.filter(p => p.device || p.id === st.pair?.peer?.id || Date.now() - p.at < 15 * 60000);
+    if (n !== t.peers.length) saveCfg();
+    st.tunnel.error = "";
+    if (!t.on || !t.peers.length || gen !== tunnelGen) return;
+    if (opts.mock && !opts.tunnelBin){ st.tunnel.running = true; return; }
+    try {
+      const bin = (await ensureTunnelBin()).bin; if (gen !== tunnelGen) return;
+      await fsp.writeFile(tunnelConf, serverConf({privateKey: t.privateKey, port: t.port, peers: t.peers, target: `127.0.0.1:${tunnelPort}`}), {mode: 0o600});
+      const child = tunnelChild = spawn(bin, ["-c", tunnelConf], {stdio: ["ignore", "ignore", "pipe"]});
+      let log = ""; child.stderr.on("data", d => { log = (log + d).slice(-2000); });
+      const gone = why => { if (tunnelChild === child){ tunnelChild = null; st.tunnel.running = false; st.tunnel.error = why; } };
+      child.once("error", e => gone(e.code === "ENOENT" ? "Couldn't find the WireGuard helper (wireproxy). Reinstall Cartridge Zone, or set CZ_WIREPROXY to its path." : `Couldn't start the WireGuard helper: ${e.message}`));
+      child.once("exit", code => gone(`The WireGuard helper stopped (exit ${code}). ${log.trim().split("\n").slice(-2).join(" ").slice(0, 300)}`));
+      st.tunnel.running = true;
+    } catch (e) { st.tunnel.error = e.message; }
+  }
+  async function setTunnel(on, b = {}){
+    const t = cfg.tunnel;
+    if (on){
+      if (!isKey(t.privateKey)){ const k = wgKeys(); t.privateKey = k.privateKey; t.publicKey = k.publicKey; }
+      if (!t.port) t.port = opts.tunnelPort || await udpFree(7718) || await udpFree(0);   // kept from then on: the phones' profiles name it
+      if (!tunnelPort) tunnelPort = (await listen("127.0.0.1", 0, true)).address().port;
+    }
+    if (typeof b.host === "string"){
+      const h = b.host.trim();
+      if (h && !cleanEndpoint(h, t.port || 7718)) throw new HttpError(400, "That doesn't look like an address. Use your home's public address or a dynamic-DNS name, for example myhome.duckdns.org.");
+      t.host = h;
+    }
+    if (typeof b.away === "boolean") t.away = b.away;
+    const was = t.on; t.on = !!on; await saveCfg();
+    if (was !== t.on || (t.on && !st.tunnel.running)) await syncTunnel();   // a setting that doesn't touch the tunnel leaves connected phones alone
+    syncAway();
+  }
+  /* Away from home: the phone needs an address it can reach from anywhere. Either the player gives one (they forwarded
+     the port themselves, or have a dynamic-DNS name), or the router is asked to forward the tunnel's port. */
+  let awayMap = null, awayTimer = null, awayGen = 0;
+  async function syncAway(){
+    const gen = ++awayGen, t = cfg.tunnel; clearTimeout(awayTimer);
+    const again = s => { awayTimer = setTimeout(syncAway, s * 1000); awayTimer.unref?.(); };
+    if (!t.on || !t.away || t.host || opts.mock){
+      const m = awayMap; awayMap = null; m?.close();
+      st.away = !t.on || !t.away ? {state: "off", address: "", via: "", error: ""}
+        : t.host ? {state: "open", address: cleanEndpoint(t.host, t.port), via: "manual", error: ""}
+        : {state: "open", address: `203.0.113.7:${t.port}`, via: "upnp", error: ""};   // demo mode: an address reserved for examples
+      return;
+    }
+    if (st.away.state !== "open") st.away = {state: "trying", address: "", via: "", error: ""};
+    try {
+      const m = await openPort(t.port, {name: "Cartridge Zone", ...opts.portmap});
+      if (gen !== awayGen) return void m.close();
+      awayMap = m;
+      st.away = isPublicIp(m.address) ? {state: "open", address: `${m.address}:${m.port}`, via: m.via, error: ""}
+        : {state: "failed", address: "", via: m.via, error: "Your router opened the port, but your internet provider shares one public address between many customers, so a phone can't reach this computer from outside. Ask the provider for a public address."};
+      again(Math.max(60, (m.lifetime || 3600) / 2));
+    } catch (e) { if (gen === awayGen){ st.away = {state: "failed", address: "", via: "", error: e.message}; again(900); } }
+  }
+  const endpoints = () => { const lan = lanAddresses()[0]; return {home: lan ? `${lan}:${cfg.tunnel.port}` : "", away: st.away.state === "open" ? st.away.address : ""}; };
+
+  /* A code to type, and a link that carries a longer one-time key for the phone's camera. The key rides in the link's
+     fragment, which browsers never send to a server; the phone's page posts it back here to pair.
+     With WireGuard there is one step before that: the phone gets its own key pair and address, shown once as a QR code
+     for the WireGuard app. Its private key is made here, shown, and not kept. */
+  async function pairStart(b = {}){
+    const via = b.via === "wireguard" ? "wireguard" : "wifi";
+    if (via === "wifi" && b.lan === true && !cfg.lan) await setLan(true);
+    const p = st.pair = {code: String(crypto.randomInt(0, 1e6)).padStart(6, "0"), key: crypto.randomBytes(16).toString("base64url"), expires: Date.now() + (via === "wireguard" ? 15 : 5) * 60000, tries: 0, via};
+    if (via === "wireguard"){
+      if (!cfg.tunnel.on) await setTunnel(true);
+      const n = freeAddress(cfg.tunnel.peers); if (!n) throw new HttpError(409, "Too many phones are paired. Remove one first.");
+      const k = wgKeys();
+      p.peer = {id: crypto.randomBytes(6).toString("hex"), name: "", publicKey: k.publicKey, psk: wgPreshared(), n, at: Date.now(), device: ""}; p.privateKey = k.privateKey;
+      cfg.tunnel.peers.push(p.peer); await saveCfg(); await syncTunnel();
+    }
+    return pairInfo();
+  }
+  function pairInfo(){
+    const p = st.pair; if (!p) return null;
+    const out = {code: p.code, expires: p.expires, via: p.via, lan: cfg.lan};
+    if (p.via === "wifi"){
+      const urls = cfg.lan ? lanUrls() : [], link = urls[0] ? `${urls[0]}/#pair=${p.key}` : "";
+      return {...out, urls, link, qr: link ? qrSvg(link) : ""};
+    }
+    const link = `${TUNNEL_URL}/#pair=${p.key}`, ep = endpoints();
+    const profile = (where, endpoint) => { const conf = phoneConf({privateKey: p.privateKey, n: p.peer.n, psk: p.peer.psk, serverPublic: cfg.tunnel.publicKey, endpoint}); return {where, endpoint, conf, qr: qrSvg(conf)}; };
+    return {...out, urls: [TUNNEL_URL], link, qr: qrSvg(link), wg: {url: TUNNEL_URL, error: st.tunnel.error, profiles: [...(ep.home ? [profile("home", ep.home)] : []), ...(ep.away ? [profile("away", ep.away)] : [])]}};
+  }
+  async function pair(b, origin, tunnel){
     const p = st.pair;
     if (!p || Date.now() > p.expires){ st.pair = null; throw new HttpError(410, "There's no pairing code waiting. On your computer, open Cartridge Zone, go to Models and press Add a phone.", "no_code"); }
+    if (p.via === "wireguard" && !tunnel) throw new HttpError(403, "This code is for a phone connected with WireGuard. Switch the tunnel on in the WireGuard app first.", "tunnel_only");
     const byKey = typeof b.key === "string" && b.key.length > 0;
     const got = byKey ? Buffer.from(sha(b.key)) : Buffer.from(String(b.code ?? "").replace(/\D/g, "").padEnd(6, "x").slice(0, 6)), want = Buffer.from(byKey ? sha(p.key) : p.code);
     if (!crypto.timingSafeEqual(got, want)){
@@ -429,8 +555,17 @@ export async function createStation(opts = {}){
     st.pair = null;   // a code pairs one device
     const token = crypto.randomBytes(32).toString("base64url");
     const device = {id: crypto.randomBytes(6).toString("hex"), name: clean(b.name, 40) || "A device", hash: sha(token), at: Date.now(), last: Date.now(), origin: clean(origin, 80)};
+    if (p.peer){ device.peer = p.peer.id; p.peer.device = device.id; p.peer.name = device.name; }   // this phone's WireGuard key and its place in the app now go together
     cfg.devices.push(device); await saveCfg();
     return {token, device: {id: device.id, name: device.name}, station: cfg.name};
+  }
+  /* Removing a device takes its WireGuard key with it: the phone can no longer reach this computer at all. */
+  async function removeDevice(id){
+    const d = cfg.devices.find(x => x.id === id);
+    cfg.devices = cfg.devices.filter(x => x.id !== id);
+    const n = cfg.tunnel.peers.length; cfg.tunnel.peers = cfg.tunnel.peers.filter(x => x.device !== id && x.id !== d?.peer);
+    await saveCfg();
+    if (n !== cfg.tunnel.peers.length) await syncTunnel();
   }
 
   /* ---------- first run: look at the computer, fetch the right model, start it ---------- */
@@ -459,8 +594,10 @@ export async function createStation(opts = {}){
     st.setup = {phase: "engine", pick: "", starter: "", error: ""};
     const need = async key => { if (await installed(key)) return; if (!(await install(key))) throw new Error(st.downloads[key]?.error || "The download stopped."); };
     return st.setupP = (async () => {
+      if (typeof b.phone === "boolean") await setTunnel(b.phone);
       if (typeof b.lan === "boolean") await setLan(b.lan);
       await appSet({autostart: b.autostart, updates: b.updates});
+      if (cfg.tunnel.on && !opts.mock) ensureTunnelBin().catch(() => {});   // so adding a phone later is instant
       if (!opts.mock) await ensureEngine();
       st.hw = null;   // with the engine here, ask it about the GPU
       const rec = recommend(await hardware(), catalog(), TIER_ORDER);
@@ -501,7 +638,10 @@ export async function createStation(opts = {}){
   const status = () => ({app: "cartridge-zone-station", version: VERSION, name: cfg.name, mock: !!opts.mock,
     setup: {done: !!cfg.setup.done, ...st.setup}, engine: st.engine, idled: st.idled || "", devices: cfg.devices.length,
     running: st.running ? {key: st.running.key, name: st.running.name, kind: st.running.kind} : null, starting: st.starting?.key || null, error: st.error,
-    downloads: st.downloads, waiting: st.waiting, last: cfg.last, lan: {on: cfg.lan, urls: cfg.lan ? lanUrls() : []}, server: cfg.server?.url || ""});
+    downloads: st.downloads, waiting: st.waiting, last: cfg.last, lan: {on: cfg.lan, urls: cfg.lan ? lanUrls() : []}, server: cfg.server?.url || "",
+    tps: st.running ? cfg.speeds[st.running.key] || 0 : 0, phone: cfg.lan || cfg.tunnel.on,
+    tunnel: {on: cfg.tunnel.on, running: st.tunnel.running, error: st.tunnel.error, fetch: st.tunnel.fetch, port: cfg.tunnel.port, url: TUNNEL_URL, phones: cfg.tunnel.peers.filter(p => p.device).length,
+      host: cfg.tunnel.host, away: {on: cfg.tunnel.away, ...st.away}}});
   const ownHosts = () => new Set(["127.0.0.1", "localhost", "[::1]", ...lanAddresses(), os.hostname().toLowerCase(), os.hostname().toLowerCase().replace(/\.local$/, "") + ".local", ...(opts.hosts || [])]);
   const sendJson = (res, code, o) => { if (res.headersSent){ res.end(); return; } const s = JSON.stringify(o); res.writeHead(code, {"content-type": "application/json; charset=utf-8", "cache-control": "no-store", "content-length": Buffer.byteLength(s)}); res.end(s); };
   async function readJson(req, max = 4e6){
@@ -532,11 +672,12 @@ export async function createStation(opts = {}){
     res.end(data);
   }
 
-  async function handle(req, res){
+  async function handle(req, res, tunnel){
     const url = new URL(req.url, "http://station"), p = decodeURIComponent(url.pathname), method = req.method;
     const origin = req.headers.origin || "", host = String(req.headers.host || "").toLowerCase().replace(/:\d+$/, "");
-    if (!ownHosts().has(host)) throw new HttpError(421, "This station doesn't answer to that host name.");   // stops DNS rebinding
-    const loop = LOOPBACK.has(req.socket.remoteAddress), own = !!origin && [...ownHosts()].some(h => origin === `http://${h}:${port}`);
+    if (tunnel ? host !== TUN_HOST : !ownHosts().has(host)) throw new HttpError(421, "This station doesn't answer to that host name.");   // stops DNS rebinding
+    // `tunnel` is set by the listener a request came in on, never by anything in the request
+    const loop = !tunnel && LOOPBACK.has(req.socket.remoteAddress), own = !!origin && (tunnel ? origin === TUNNEL_URL : [...ownHosts()].some(h => origin === `http://${h}:${port}`));
     const localDev = !!origin && !own && /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(origin);
     const allowed = !!origin && !own && (localDev || webOrigins.has(origin));
     if (allowed){
@@ -600,7 +741,7 @@ export async function createStation(opts = {}){
 
     /* the station's own interface */
     if (p === "/cz/hello" && method === "GET") return ok({app: "cartridge-zone-station", version: VERSION, name: cfg.name, level, device: device ? {id: device.id, name: device.name} : null, running: st.running?.name || null});
-    if (p === "/cz/pair" && method === "POST") return ok(await pair(await readJson(req), origin));
+    if (p === "/cz/pair" && method === "POST") return ok(await pair(await readJson(req), origin, !!tunnel));
     if (p === "/cz/status" && method === "GET"){ need("play"); return ok(status()); }
     if (p === "/cz/models" && method === "GET"){ need("play"); return ok({tiers: TIERS, order: TIER_ORDER, models: await listModels(), status: status()}); }
     if (p === "/cz/run" && method === "POST"){ need("play"); await runModel(String((await readJson(req)).key || "")); return ok(status()); }
@@ -611,7 +752,9 @@ export async function createStation(opts = {}){
     if (p.startsWith("/cz/")){
       need("admin");
       if (p === "/cz/stop" && method === "POST"){ await stopModel(); return ok(status()); }
-      if (p === "/cz/pair/start" && method === "POST"){ if ((await readJson(req)).lan === true && !cfg.lan) await setLan(true); return ok(pairStart()); }
+      if (p === "/cz/pair/start" && method === "POST") return ok(await pairStart(await readJson(req)));
+      if (p === "/cz/pair/start" && method === "GET") return ok({pair: st.pair && Date.now() < st.pair.expires ? pairInfo() : null});
+      if (p === "/cz/tunnel" && method === "POST"){ const b = await readJson(req); await setTunnel(typeof b.on === "boolean" ? b.on : cfg.tunnel.on, b); return ok(status()); }
       if (p === "/cz/setup" && method === "GET") return ok(await setupInfo());
       if (p === "/cz/setup" && method === "POST"){
         const b = await readJson(req);
@@ -620,9 +763,9 @@ export async function createStation(opts = {}){
       }
       if (p === "/cz/app" && method === "GET") return ok(appInfo());
       if (p === "/cz/app" && method === "POST"){ await appSet(await readJson(req)); return ok(appInfo()); }
-      if (p === "/cz/devices" && method === "GET") return ok({devices: cfg.devices.map(d => ({id: d.id, name: d.name, at: d.at, last: d.last, origin: d.origin}))});
+      if (p === "/cz/devices" && method === "GET") return ok({devices: cfg.devices.map(d => ({id: d.id, name: d.name, at: d.at, last: d.last, origin: d.origin, via: d.peer ? "wireguard" : "wifi"}))});
       const dev = /^\/cz\/devices\/([0-9a-f]+)$/.exec(p);
-      if (dev && method === "DELETE"){ cfg.devices = cfg.devices.filter(d => d.id !== dev[1]); await saveCfg(); return ok(); }
+      if (dev && method === "DELETE"){ await removeDevice(dev[1]); return ok(); }
       if (p === "/cz/lan" && method === "POST"){ await setLan(!!(await readJson(req)).on); return ok(status()); }
       if (p === "/cz/name" && method === "POST"){ cfg.name = clean((await readJson(req)).name, 40) || cfg.name; await saveCfg(); return ok(status()); }
       if (p === "/cz/server" && method === "POST"){
@@ -644,14 +787,14 @@ export async function createStation(opts = {}){
     }
     throw new HttpError(404, "Not found. Games use POST /v1/chat/completions, GET /v1/models, or POST /ask.");
   }
-  const listener = (req, res) => handle(req, res).catch(e => {
+  const listener = (req, res, tunnel) => handle(req, res, tunnel).catch(e => {
     if (!(e instanceof HttpError)) console.error("station:", e);
     if (res.headersSent) return res.end();
     sendJson(res, e.status || 500, {error: {message: e instanceof HttpError ? e.message : "Something went wrong inside the station.", code: e.code || "error"}});
   });
 
   /* The page is always reachable on this computer. Other devices can reach it only while phone play is on. */
-  const listen = (hostName, p) => new Promise((res, rej) => { const s = http.createServer(listener); s.once("error", rej); s.listen(p, hostName, () => { servers.push(s); res(s); }); });
+  const listen = (hostName, p, tunnel) => new Promise((res, rej) => { const s = http.createServer((req, r) => listener(req, r, tunnel)); s.once("error", rej); s.listen(p, hostName, () => { servers.push(s); res(s); }); });
   let lanServers = [];
   async function setLan(on){
     for (const s of lanServers){ s.closeAllConnections?.(); await new Promise(r => s.close(r)); servers.splice(servers.indexOf(s), 1); }
@@ -661,14 +804,16 @@ export async function createStation(opts = {}){
   }
   port = (await listen("127.0.0.1", opts.port ?? DEFAULT_PORT)).address().port;
   if (opts.lan ?? cfg.lan) await setLan(true);
+  if (cfg.tunnel.on) await setTunnel(true).catch(e => { st.tunnel.error = e.message; });
   if (opts.catalogUrl){ refreshCatalog(); timers.push(setInterval(refreshCatalog, 24 * 3600000)); }
   for (const t of timers) t.unref?.();
 
   return {
-    port, url: `http://127.0.0.1:${port}`, home, cfg, state: st, status, listModels, runModel, stopModel, install, pairStart, setLan, lanUrls, setupStart, setupInfo, refreshCatalog, ensureEngine,
+    port, url: `http://127.0.0.1:${port}`, home, cfg, state: st, status, listModels, runModel, stopModel, install, pairStart, setLan, setTunnel, lanUrls, setupStart, setupInfo, refreshCatalog, ensureEngine,
     async close(){
       for (const t of timers) clearInterval(t);
       for (const a of Object.values(st.aborts)) a.abort();
+      clearTimeout(awayTimer); awayGen++; tunnelGen++; await awayMap?.close(); await stopTunnelProc();
       await stopModel();
       for (const s of servers){ s.closeAllConnections?.(); await new Promise(r => s.close(r)); }
       await writing;

@@ -21,7 +21,7 @@ on:
   workflow_dispatch:
     inputs:
       engine_check:
-        description: Also start the bundled llama.cpp engine on each system and ask it for its device list
+        description: Also start the bundled llama.cpp engine and WireGuard helper on each system (device list, and a real tunnel on loopback)
         type: boolean
         default: false
 
@@ -79,13 +79,16 @@ jobs:
           VERSION="v$(node -p "require('./package.json').version")"
           if [ "$VERSION" != "$TAG" ]; then echo "::error::desktop/package.json says $VERSION but the tag is $TAG"; exit 1; fi
       - run: npm ci
-      - name: Stage the site and the pinned llama.cpp build
+      - name: Stage the site, the pinned llama.cpp build and the pinned WireGuard helper
         run: |
           npm run site
           npm run engine
       - name: Start the bundled engine and ask for its device list
         if: inputs.engine_check
         run: node scripts/check-engine.mjs
+      - name: Bring up a real WireGuard tunnel on loopback with the bundled helper
+        if: inputs.engine_check
+        run: node scripts/check-tunnel.mjs
       - name: Build the installer
         env:
           # Leave these secrets unset to build unsigned installers.

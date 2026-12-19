@@ -102,7 +102,7 @@ function refreshTray(){
     {type: "separator"},
     {label: s.running ? `Running: ${s.running.name}` : s.starting ? "Starting a model…" : "No model running", enabled: false},
     ...(dl ? [{label: `Downloading: ${Math.round(dl.done / dl.total * 100)}%`, enabled: false}] : []),
-    {label: s.lan?.on ? `Phone play is on${s.devices ? ` · ${s.devices} paired` : ""}` : "Phone play is off", click: () => show("#console")},
+    {label: s.phone ? `Phone play is on${s.devices ? ` · ${s.devices} paired` : ""}` : "Phone play is off", click: () => show("#console")},
     ...(update.state === "ready" ? [{type: "separator"}, {label: `Restart to update to ${update.version}`, click: installUpdate}] : []),
     {type: "separator"},
     {label: "Quit", click: () => { quitting = true; app.quit(); }}]));
@@ -114,7 +114,8 @@ app.whenReady().then(async () => {
   const opts = {mock, mockFresh: fresh, app: bridge, catalogUrl: mock ? "" : CATALOG_URL,
     home: fresh ? fs.mkdtempSync(path.join(os.tmpdir(), "cz-demo-")) : undefined,
     root: app.isPackaged ? path.join(process.resourcesPath, "site") : undefined,
-    engineDirs: [app.isPackaged ? path.join(process.resourcesPath, "engine") : path.join(__dirname, "vendor", "engine", `${MAC ? "mac" : WIN ? "win" : process.platform}-${process.arch}`)]};
+    engineDirs: [app.isPackaged ? path.join(process.resourcesPath, "engine") : path.join(__dirname, "vendor", "engine", `${MAC ? "mac" : WIN ? "win" : process.platform}-${process.arch}`)],
+    tunnelDirs: [app.isPackaged ? path.join(process.resourcesPath, "tunnel") : path.join(__dirname, "vendor", "tunnel", `${MAC ? "mac" : WIN ? "win" : process.platform}-${process.arch}`)]};
   try { station = await createStation(opts); }
   catch (e) {
     // The usual cause: another copy, or `node station.mjs`, already holds the port. Use that one rather than fail.
