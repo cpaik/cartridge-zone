@@ -278,7 +278,7 @@ async function playGame(g){
   $("#gInfo").textContent = g.blurb || "";
   if (g.community && g.issue) $("#gKick").innerHTML = `Community game · by ${esc(g.author)} · <a href="${REPO_URL}/issues/${g.issue}" target="_blank" rel="noopener">submission</a>`;
   const badge = $("#gNetBadge");
-  if (badge) badge.innerHTML = usesCdn ? `<span class="dot" style="background:var(--or2)"></span>Sandboxed · CDN scripts` : `<span class="dot y"></span>Strict offline · no network`;
+  if (badge) badge.innerHTML = usesCdn ? `<span class="dot" style="background:var(--acc2)"></span>Sandboxed · CDN scripts` : `<span class="dot y"></span>Strict offline · no network`;
   const holder = $("#gFrameWrap"); holder.querySelector("iframe")?.remove();
   const f = document.createElement("iframe");
   f.setAttribute("sandbox", "allow-scripts allow-forms allow-modals allow-pointer-lock"); f.setAttribute("title", g.title); f.setAttribute("referrerpolicy", "no-referrer");

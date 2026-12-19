@@ -32,25 +32,61 @@ The **Console** page (`#console`) is where a player chooses what runs on their G
 
 **Voices.** The *Voice* chip on every play screen reads the character's lines aloud. Two engines, both on the device: [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) (an 82M text-to-speech model, about 90 MB, 28 English voices, downloaded once) or the browser's own offline voices. Carts can name a voice for their character. There is no microphone input: the browser's speech recognition can send audio to a server, which would break the promise that nothing leaves the device.
 
-## Desktop app (early)
+## Desktop app
 
-`desktop/` is the start of a Steam-style launcher: one program on your computer that downloads models, runs them, and lets every game use them, whether the game is in the app's window, a browser tab, or your phone.
+`desktop/` is a Steam-style launcher: one program that downloads models, runs them, and lets every game use them, whether the game is in the app's window, a browser tab, or your phone.
+
+**Install.** Download the installer from [Releases](https://github.com/cpaik/cartridge-zone/releases/latest): a `.dmg` for Mac (Apple silicon), a setup `.exe` for Windows, an AppImage for Linux. Everything is inside it, including the model engine (a pinned build of [llama.cpp](https://github.com/ggml-org/llama.cpp)). There is nothing else to install.
+
+**First run is one screen and one button.** The app looks at the computer (it asks the engine which GPUs it can use), names the best model that fits, and shows three switches: phone play, automatic updates, start at login. Press *Download and set up* and it:
+
+1. downloads a small starter model (under 1 GB) and starts it, so you can play within a minute or two;
+2. keeps downloading the best model for your hardware in the background, checks it, and switches to it by itself;
+3. shows a QR code for your phone.
+
+After that there is nothing to manage. The first request from any game starts the model. A model nobody has used for 20 minutes is put away, and comes back on the next request. Closing the window leaves the app in the tray so a phone can keep playing.
+
+**Phone.** Point the phone's camera at the QR code while it is on the same Wi-Fi. The page opens already paired: nothing to type, no app to install. The code carries a one-time key in the part of the link that browsers never send over the network, and it pairs one device. A six-digit code is there as a fallback. Carts you keep on the computer appear on the phone.
+
+**Updates.**
+- *The app* checks GitHub Releases, downloads a new version in the background (verified against the hash published with it) and installs it when you quit, or at once from *Restart to update*. On a Mac this needs a signed build (see below); an unsigned one tells you a new version exists and links to the download.
+- *The model list* (`desktop/catalog.json`) is also fetched from this repository once a day, so a new model or a repo that moved doesn't need a new app. That file can only name models. It cannot add engine options, and a model is only ever downloaded when you ask.
+- *The engine* is pinned to one llama.cpp release with a checksum per platform (`desktop/engine.mjs`). It changes only with a new version of the app.
+
+**Models live on disk, outside the browser,** in `~/.cartridge-zone/models`. The Models page lists what is installed and what is available, with resumable, checksummed downloads from Hugging Face. Because nothing has to fit in a browser tab there is a fourth tier, **Studio**, for models like Muse Glimmer 30B; a Studio model is never downloaded unasked. You can add any GGUF repo by name, a `.gguf` file you already have, or point the app at Ollama or LM Studio and use their models from the same list.
+
+**Who can use it.** The app's own page on the computer can do everything. A paired device, or a page served from `localhost` (a developer's game), can chat and start an installed model. Nobody else gets past hello: other sites are refused, the port is closed to the network until phone play is on, and only a hash of each device's token is stored.
+
+**What it talks to.** Hugging Face, for a model you asked for. GitHub, for app updates and the model list. Nothing you type in a game leaves the computer. The window loads its fonts from the app itself, and the browser engine's own background network features are switched off.
+
+**Not built yet:** playing away from home (that needs a relay, and accounts to go with it), syncing your profile between devices, and Intel Macs (llama.cpp publishes no ready-made build for them). On your home network the phone link is plain http.
+
+### Running from source
 
 ```
 cd desktop
 npm install
-npm start            # the app window
-npm run demo         # the same, with scripted replies instead of a model
-node station.mjs     # no window: just the local service, at http://127.0.0.1:7717
+npm start                 # the app window; fetches the pinned engine into vendor/ the first time
+npm run demo              # scripted replies instead of a model, everything "installed"
+npm run demo:first-run    # the same, starting from the first-run screen with pretend downloads
+node station.mjs          # no window: just the local service, at http://127.0.0.1:7717
 ```
 
-- **Models live on disk, outside the browser.** The Console page gains a *This computer* panel: install (resumable, checksummed downloads from Hugging Face), start, stop, remove. Files go in `~/.cartridge-zone/models`. Because nothing has to fit in a browser tab, there is a fourth tier, **Studio**, for models like Muse Glimmer 30B. You can also add any GGUF repo by name.
-- **Running them** uses llama.cpp's `llama-server`, which you install yourself for now (it is not bundled yet): put it on your PATH or set `CZ_LLAMA_SERVER`. Or skip that and point the app at Ollama or LM Studio; their models appear in the same list.
-- **Play on your phone.** Turn on *phone play*, open the address it shows on a phone on the same Wi-Fi, and type the six-digit code. The phone shows the game; the computer does the thinking. Carts you keep on the computer appear on the phone.
-- **Who can use it.** The app's own page on the computer can do everything. A paired device, or a page served from `localhost` (a developer's game), can chat and start an installed model. Nobody else gets past hello: other sites are refused, the port is closed to the network until phone play is on, and only a hash of each device's token is stored.
-- **Not built yet:** an installer, a bundled llama.cpp, playing away from home (that needs a relay, and accounts to go with it), and syncing your profile between devices. On your home network the phone link is plain http.
+`node station.mjs` needs only Node 20 and has no dependencies. If it finds no engine it downloads the pinned build itself into `~/.cartridge-zone/engine`. To use your own llama.cpp, set `CZ_LLAMA_SERVER` to the path of `llama-server`.
 
-`node test/station.mjs` tests the service against a fake Hugging Face and a fake `llama-server`.
+### Releasing the desktop app
+
+`.github/workflows/desktop.yml` builds the installers on GitHub's Mac, Windows and Linux machines.
+
+- **Every pull request** that touches the app runs the tests, builds all three installers and attaches them to the run (*Artifacts*, at the bottom of the run's page). That is where to get a `.dmg` or `.exe` to try before a release.
+- **To release:** set `version` in `desktop/package.json`, then push a tag with the same number (`git tag v0.2.0 && git push origin v0.2.0`). The workflow puts the installers on a *draft* release. Publishing the draft is what installed copies see as an update.
+- **Signing** is optional and switched on by repository secrets. Without it the installers work, with a warning on first open (Mac: right-click the app and choose Open, or allow it in System Settings → Privacy & Security; Windows: *More info* → *Run anyway*), and Macs can't update themselves in place.
+  - Mac: `MAC_CERTIFICATE_P12_BASE64`, `MAC_CERTIFICATE_PASSWORD` (a Developer ID Application certificate), and `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID` for notarization.
+  - Windows: `WINDOWS_CERTIFICATE_PFX_BASE64`, `WINDOWS_CERTIFICATE_PASSWORD`.
+- **To move to a newer llama.cpp:** change `tag`, the file names and the checksums in `desktop/engine.mjs`. Running the workflow by hand with *engine check* ticked starts the bundled engine on each system and prints the devices it finds.
+- `npm run dist` builds the installer for the system you are on, into `desktop/dist/`.
+
+`node test/station.mjs` tests the service against a fake Hugging Face, a fake llama.cpp release and a fake `llama-server`: permissions, pairing by code and by QR link, downloads, the engine fetch, first-run setup, and starting and idling a model.
 
 ## Build a game for the platform
 
@@ -67,6 +103,7 @@ A game needs one call. Include the SDK and ask for words:
 ```
 
 - **No key, no account, no bill.** The words come from whatever model the player is running on their own machine.
+- **See it live.** The app's *Developers* page has these samples with copy buttons and a *Try it* box that calls the model you have running.
 - **The same code runs everywhere.** On your dev server (any `localhost` port) it talks to the desktop app. Uploaded to Cartridge Zone, the platform has already provided `cartridge` and the SDK steps aside; there the game also gets medals, scores, saves and voices.
 - **Not a web game?** The desktop app speaks the OpenAI chat API at `http://127.0.0.1:7717/v1`, so any OpenAI client works with that base URL and any key. For engines where building JSON is a chore there is `POST /ask` with `{"prompt": "..."}`, which answers `{"text": "..."}`; add a `"schema"` and you also get `"data"`.
 - Requests are answered one at a time, in order, so a game never has to manage the GPU.
@@ -80,8 +117,8 @@ A game needs one call. Include the SDK and ask for words:
 - `src/voice.js`: spoken lines (Kokoro or the browser's offline voices)
 - `src/wizard.js`: the cart wizard
 - `src/club.js`: coins, the shop, the daily challenge, favourites and challenge links
-- `src/station.js`: the page's side of the desktop app (finding it, pairing, the Console panel)
-- `desktop/station.mjs`, `desktop/catalog.mjs`: the desktop app's local service and its model list; `desktop/main.cjs`: the Electron window
+- `src/station.js`: the page's side of the desktop app (finding it, pairing, first-run setup, the Models panel, the Developers page)
+- `desktop/station.mjs`: the desktop app's local service. `desktop/catalog.json` (+ `catalog.mjs`): its model list. `desktop/engine.mjs`: the pinned llama.cpp build and how it is fetched. `desktop/hardware.mjs`: what this computer can run. `desktop/qr.mjs`: the pairing QR code. `desktop/main.cjs`: the Electron window, tray and updater. `desktop/fonts/`: the page's fonts, bundled.
 - `sdk/cartridge.js`: the game SDK
 - `src/carts.js`: the four built-in games and the editor templates, in the same v3 format players use
 - `src/format.js`: cart format v3 sanitising and validation, shared with the shelf Action
@@ -96,7 +133,7 @@ A game needs one call. Include the SDK and ask for words:
 - `python3 build.py index.html`: assembles the single-file page. Work that hasn't been playtested on a real GPU is built to `dev.html` first (`python3 build.py dev.html`, served at `/dev.html`) and promoted to `index.html` afterwards.
 - `node test/unit.js`, `node test/sim.js`, and `node test/mc.js`: unit tests, scripted players, and Monte Carlo balance checks
 - `node test/platform.js`: the model catalog, reasoning-text filters, daily picks, streaks, coins and wizard drafts
-- `node test/station.mjs`: the desktop service (permissions, pairing, downloads, running a model, the game endpoints)
+- `node test/station.mjs`: the desktop service (permissions, pairing, downloads, the engine, first-run setup, running a model, the game endpoints)
 - `?dev` in the URL exposes `window.CZ` for scripted playtests against a real model. `CZ.fake(engine, tier, modelKey)` swaps in a scripted engine so the real code paths can be tested without a GPU.
 
 ## Make a cart (no code)

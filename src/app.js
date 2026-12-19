@@ -57,7 +57,7 @@ const ORDER = [...TIER_ORDER, "local"];
 const S = {gpu:null, f16:true, engine:null, lib:null, appConfig:null, loaded:null, loadedModel:null, loading:false, cachedM:{}, busy:false, checked:false, lastTps:0, localModel:""};
 const isLocalRt = k => k === "local";
 /* The desktop app (desktop/station.mjs), when this page is served by it or has been paired with it. It takes over the "local" runtime. */
-const ST = {on:false, base:"", level:"none", name:"", status:null, models:[], tiers:{}, order:[], pair:null, devices:[], library:[], note:"", poll:0};
+const ST = {on:false, base:"", level:"none", name:"", status:null, models:[], tiers:{}, order:[], pair:null, devices:[], library:[], note:"", poll:0, app:null, info:null, sig:"", open:new Set(), down:false};
 const localCfg = () => ST.on ? {url:ST.base + "/v1", key:DB.station.token || "", model:ST.status?.running?.key || "", station:true} : DB.local;
 const LOCAL_MODEL = {key:"local", tier:"local", gb:[0, 0], get by(){ return ST.on ? ST.name || "your computer" : "your own server"; }, get name(){ return ST.on ? ST.status?.running?.name || "Desktop app" : S.localModel || DB.local.model || "Ollama / LM Studio"; }};
 const modelFor = k => isLocalRt(k) ? LOCAL_MODEL : chooseModel(k, {f16:S.f16, picked:DB.models, cached:S.cachedM});
@@ -84,7 +84,7 @@ const hex = s => /^#[0-9a-f]{6}$/i.test(s||"") ? s : null;
 const MOTIF = {
   train:(b,k,c,g)=>`${[...Array(26)].map((_,i)=>`<circle cx="${(i*67)%320}" cy="${(i*37)%90}" r="${i%3?0.8:1.5}" fill="#fff" opacity=".7"/>`).join("")}<circle cx="252" cy="42" r="20" fill="${k}"/><circle cx="244" cy="38" r="20" fill="url(#${g})"/><path d="M0 150h320" stroke="#000" stroke-width="5"/><path d="M0 158h320" stroke="#0007" stroke-width="3"/><rect x="30" y="98" width="260" height="48" rx="8" fill="#0d1126"/><rect x="30" y="98" width="260" height="6" rx="3" fill="${b}"/>${[0,1,2,3,4,5].map(i=>`<rect x="${44+i*40}" y="112" width="28" height="18" rx="3" fill="${k}" opacity="${i==2?1:.55}"/>`).join("")}<path d="M0 166c60-8 120 6 180-2s100-4 140 0V180H0z" fill="#e8ecf7" opacity=".85"/>`,
   fang:(b,k,c,g)=>`<circle cx="230" cy="58" r="34" fill="${k}" opacity=".9"/><circle cx="244" cy="50" r="30" fill="url(#${g})"/><path d="M120 60h56c0 30-12 46-28 46s-28-16-28-46z" fill="${b}"/><path d="M120 60h56c-1 8-3 14-5 18h-46c-2-4-4-10-5-18z" fill="#fff3"/><rect x="146" y="105" width="4" height="34" fill="${k}"/><rect x="128" y="138" width="40" height="5" rx="2" fill="${k}"/><path d="M40 40l14 8 8-10 8 10 14-8-6 14H46z" fill="#000a"/><path d="M262 120l10 6 6-8 6 8 10-6-4 10h-24z" fill="#000a"/><rect y="150" width="320" height="30" fill="#0008"/>`,
-  bridge:(b,k)=>`<path d="M0 70l70 10 10 100H0z" fill="#0c1a10"/><path d="M320 64l-74 14-8 102h82z" fill="#0c1a10"/><path d="M70 82q90 52 176-4" stroke="${k}" stroke-width="3" fill="none"/><path d="M70 92q90 52 176-4" stroke="#6b4a24" stroke-width="7" fill="none" stroke-dasharray="5 4"/><ellipse cx="160" cy="160" rx="120" ry="12" fill="#ffffff22"/><g transform="translate(250 22)"><path d="M28 0l26 15v30L28 60 2 45V15z" fill="${b}"/><path d="M28 0l26 15L28 30 2 15z" fill="#fff4"/><text x="28" y="40" text-anchor="middle" font-family="Bungee" font-size="16" fill="#142000">20</text></g><circle cx="150" cy="100" r="7" fill="#2e4b1c"/><path d="M144 92l-6-6M156 92l6-6" stroke="#2e4b1c" stroke-width="3"/>`,
+  bridge:(b,k)=>`<path d="M0 70l70 10 10 100H0z" fill="#0c1a10"/><path d="M320 64l-74 14-8 102h82z" fill="#0c1a10"/><path d="M70 82q90 52 176-4" stroke="${k}" stroke-width="3" fill="none"/><path d="M70 92q90 52 176-4" stroke="#6b4a24" stroke-width="7" fill="none" stroke-dasharray="5 4"/><ellipse cx="160" cy="160" rx="120" ry="12" fill="#ffffff22"/><g transform="translate(250 22)"><path d="M28 0l26 15v30L28 60 2 45V15z" fill="${b}"/><path d="M28 0l26 15L28 30 2 15z" fill="#fff4"/><text x="28" y="40" text-anchor="middle" font-family="Bungee" font-size="16" fill="#0d1400">20</text></g><circle cx="150" cy="100" r="7" fill="#2e4b1c"/><path d="M144 92l-6-6M156 92l6-6" stroke="#2e4b1c" stroke-width="3"/>`,
   bazaar:(b,k)=>`${[0,1,2,3,4,5,6,7].map(i=>`<path d="M${i*40} 0h40l-20 70z" fill="${i%2?b:k}" opacity=".9"/>`).join("")}<rect y="66" width="320" height="8" fill="#0006"/><rect x="118" y="104" width="84" height="50" rx="4" fill="#5a2e12"/><rect x="118" y="104" width="84" height="12" rx="4" fill="${k}"/><circle cx="160" cy="132" r="10" fill="${b}"/><circle cx="60" cy="140" r="16" fill="${k}"/><circle cx="60" cy="140" r="11" fill="none" stroke="#3b1d0e" stroke-width="2"/><circle cx="262" cy="132" r="12" fill="${k}" opacity=".8"/>`,
   cafe:(b,k)=>`<rect y="128" width="320" height="52" fill="#0006"/><path d="M118 70h76l-8 70h-60z" fill="${b}"/><path d="M194 84c26 0 26 34 0 34" stroke="${b}" stroke-width="8" fill="none"/><ellipse cx="156" cy="70" rx="38" ry="8" fill="${k}"/><path d="M140 52c-6-10 6-14 0-24M158 50c-6-10 6-14 0-24M176 52c-6-10 6-14 0-24" stroke="#fff8" stroke-width="3" fill="none"/><ellipse cx="156" cy="142" rx="64" ry="8" fill="${k}" opacity=".5"/>`,
   castle:(b,k)=>`<circle cx="250" cy="44" r="18" fill="${k}" opacity=".85"/><path d="M70 180V90h20V74h16v16h24V74h16v16h24V74h16v16h20v90z" fill="${b}"/><path d="M40 180v-60h24v-14h14v14h12v60z" fill="${b}" opacity=".75"/><path d="M230 180v-70h18v-12h12v12h18v70z" fill="${b}" opacity=".75"/><rect x="138" y="132" width="26" height="48" rx="13" fill="#0009"/>${[0,1,2].map(i=>`<rect x="${96+i*44}" y="104" width="10" height="16" rx="5" fill="${k}"/>`).join("")}`,
@@ -233,7 +233,7 @@ async function loadRuntime(k){
       toast(`Connected to ${S.localModel}`); runtimeReady();
     } catch (e) {
       console.error(e);
-      if (ST.on){ progress(0, String(e?.message || e)); if (e?.code === "pair") openPairDlg(); else if (ST.level === "admin" && !ST.models.some(m => m.installed)) location.hash = "#console"; }
+      if (ST.on){ progress(0, String(e?.message || e)); if (e?.code === "pair") openPairDlg(); else if (ST.level === "admin" && !ST.models.some(m => m.installed)) openSetup(); }
       else { progress(0, `Couldn't connect to ${DB.local.url}: ${e?.message || e}. Make sure CORS is enabled (e.g. OLLAMA_ORIGINS=*).`); openLocalDlg(); }
     }
     S.loading = false; renderRt(); if (G){ renderGate(); renderRtWarn(); } if (!BR.waiters.length) showGameGate(false); else showGameGate(true);
@@ -458,7 +458,7 @@ function renderMeters(){
     const goal = [s.win!=null && `win at ${s.win}`, s.winBelow!=null && `win at ${s.winBelow} or less`, s.loseBelow!=null && s.loseBelow>0 && `lose at ${s.loseBelow}`, s.loseAbove!=null && `lose at ${s.loseAbove}`].filter(Boolean).join(" · ");
     const extra = c.engine === "barter" && s.key === "PRICE" ? `your budget: ${c.budget} ${c.barter.cur}` : c.engine === "social" && s === c.stats[0] ? `mood: ${moodOf(c, v)}` : "";
     const scale = s.mode === "set" || s.max <= 20 ? `${v}` : `${v}/${s.max}`;
-    return `<div class="meter"><div class="l"><span>${esc(s.label)}</span><b>${scale}</b></div><div class="mb"><i style="width:${s.mode==="set"?clamp(v/c.stats[0].start*100,0,100):pct}%;background:${hex(s.color)||"var(--or)"}"></i></div>${goal||extra?`<div class="goal">${[goal, extra].filter(Boolean).join(" · ")}</div>`:""}</div>`;
+    return `<div class="meter"><div class="l"><span>${esc(s.label)}</span><b>${scale}</b></div><div class="mb"><i style="width:${s.mode==="set"?clamp(v/c.stats[0].start*100,0,100):pct}%;background:${hex(s.color)||"var(--acc)"}"></i></div>${goal||extra?`<div class="goal">${[goal, extra].filter(Boolean).join(" · ")}</div>`:""}</div>`;
   }).join("") + (c.sheet ? `<div class="small">Your sheet: ${Object.entries(c.sheet).map(([k,v])=>`${k} +${v}`).join(" · ")}</div>` : "");
 }
 function addMsg(kind, text, who, record = true){
@@ -655,6 +655,7 @@ function route(){
   if (h.startsWith("by-")){ show("info"); renderBy(decodeURIComponent(h.slice(3))); window.scrollTo(0, 0); return; }
   if (h === "me"){ show("me"); renderMe(); return; }
   if (h === "console"){ show("console"); renderConsole(); return; }
+  if (h === "dev"){ show("dev"); renderDev(); window.scrollTo(0, 0); return; }
   if (h === "shop"){ show("shop"); renderShop(); return; }
   if (h === "daily"){ if (playDaily()) return; }
   if (h.startsWith("x-")){ openChallenge(h.slice(2)); return; }

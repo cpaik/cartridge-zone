@@ -13,7 +13,8 @@
      play   a paired device (bearer token), or a page served from localhost on this computer (a developer's game).
             Chat, model list, start an installed model, read the library.
      none   everyone else. May say hello and offer a pairing code.
-   Nothing here talks to any server except Hugging Face, and only to download a model the player asked for. */
+   It talks to three places and no others: Hugging Face, to download a model the player agreed to; GitHub, for the
+   model engine when the app wasn't installed with one, and for a newer list of models. Nothing a player types leaves. */
 import http from "node:http";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
@@ -24,13 +25,17 @@ import crypto from "node:crypto";
 import {once} from "node:events";
 import {spawn} from "node:child_process";
 import {fileURLToPath} from "node:url";
-import {CATALOG, TIERS, TIER_ORDER, tierForName} from "./catalog.mjs";
+import {CATALOG, CATALOG_VERSION, CATALOG_URL, TIERS, TIER_ORDER, tierForName, cleanCatalog} from "./catalog.mjs";
+import {ENGINE, findEngine, fetchEngine} from "./engine.mjs";
+import {detectHardware, describeHardware, recommend} from "./hardware.mjs";
+import {qrSvg} from "./qr.mjs";
 
-export const VERSION = "0.1.0";
+export const VERSION = "0.2.0";
+export {CATALOG_URL};
 export const DEFAULT_PORT = 7717;
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
-const TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".json": "application/json; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp", ".txt": "text/plain; charset=utf-8"};
+const TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".json": "application/json; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp", ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8"};
 const sha = s => crypto.createHash("sha256").update(s).digest("hex");
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const clean = (s, n) => String(s ?? "").replace(/[\u0000-\u001f<>]/g, "").trim().slice(0, n);
@@ -40,7 +45,10 @@ export class HttpError extends Error {
   constructor(status, message, code){ super(message); this.status = status; this.code = code; }
 }
 
-export const lanAddresses = () => Object.values(os.networkInterfaces()).flat().filter(i => i && i.family === "IPv4" && !i.internal).map(i => i.address);
+/* This computer's addresses on the local network. Virtual adapters (VPNs, containers, VMs) go last: a phone can't reach those. */
+const VIRTUAL = /^(docker|br-|veth|vmnet|vbox|virbr|utun|tun|tap|wg|tailscale|zt|llw|awdl|bridge)|virtual|vethernet|wsl|hyper-v|loopback/i;
+export const lanAddresses = () => Object.entries(os.networkInterfaces()).flatMap(([name, list]) => (list || []).filter(i => i.family === "IPv4" && !i.internal && !i.address.startsWith("169.254.")).map(i => ({a: i.address, v: VIRTUAL.test(name) ? 1 : 0})))
+  .sort((x, y) => x.v - y.v).map(x => x.a);
 
 /* Turn what a game sent into what the model server expects. Games written for the in-browser runtime send WebLLM's
    dialect (a JSON schema as a string, extra_body.enable_thinking); everything else speaks plain OpenAI. */
@@ -103,20 +111,35 @@ export async function createStation(opts = {}){
   const modelsDir = path.join(home, "models"), libDir = path.join(home, "library"), cfgFile = path.join(home, "station.json");
   await fsp.mkdir(modelsDir, {recursive: true}); await fsp.mkdir(libDir, {recursive: true});
 
-  const cfg = {name: os.hostname().replace(/\.local$/, "") || "This computer", devices: [], lan: false, server: null, custom: [], tiers: {}, last: ""};
+  const cfg = {name: os.hostname().replace(/\.local$/, "") || "This computer", devices: [], lan: false, server: null, custom: [], tiers: {}, last: "", setup: {done: false}, idleMin: 20, updates: true};
   try { Object.assign(cfg, JSON.parse(await fsp.readFile(cfgFile, "utf8"))); } catch {}
   let writing = Promise.resolve();
   const saveCfg = () => (writing = writing.then(async () => { const tmp = cfgFile + ".tmp"; await fsp.writeFile(tmp, JSON.stringify(cfg, null, 2), {mode: 0o600}); await fsp.rename(tmp, cfgFile); }).catch(e => console.error("station: couldn't save settings", e)));
 
-  const st = {running: null, starting: null, downloads: {}, aborts: {}, pair: null, queue: Promise.resolve(), waiting: 0, error: "", external: [], externalAt: 0, mockN: 0};
+  const st = {running: null, starting: null, startP: null, downloads: {}, aborts: {}, jobs: {}, pair: null, queue: Promise.resolve(), waiting: 0, error: "", external: [], externalAt: 0, mockN: 0,
+    lastUse: Date.now(), engine: null, engineP: null, hw: null, remote: null, setup: {phase: "", pick: "", starter: "", error: ""},
+    mockHave: new Set(opts.mockFresh ? [] : CATALOG.map(m => m.key))};
+  const timers = [];
   let port = 0;
   const servers = [];
 
   /* ---------- models on disk ---------- */
-  const catalog = () => [...CATALOG, ...cfg.custom];
+  const catalog = () => [...(st.remote || CATALOG), ...cfg.custom];
+  /* A newer list of models, if the project has published one. It can only name models (see cleanCatalog). */
+  const remoteFile = path.join(home, "catalog.json");
+  const useRemote = j => { const c = cleanCatalog(j); if (c && c.version > CATALOG_VERSION){ st.remote = c.models; return true; } return false; };
+  try { useRemote(JSON.parse(await fsp.readFile(remoteFile, "utf8"))); } catch {}
+  async function refreshCatalog(){
+    if (!opts.catalogUrl) return false;
+    try {
+      const r = await fetch(opts.catalogUrl, {signal: AbortSignal.timeout(15000)}); if (!r.ok) return false;
+      const j = await r.json(); if (!useRemote(j)) return false;
+      await fsp.writeFile(remoteFile, JSON.stringify(j)); return true;
+    } catch { return false; }
+  }
   const modelDir = key => path.join(modelsDir, key.replace(/[^a-z0-9_.-]/gi, "_"));
   async function installed(key){
-    if (opts.mock) return {files: ["mock.gguf"], size: 0};
+    if (opts.mock) return st.mockHave.has(key) ? {files: ["mock.gguf"], size: 0} : null;
     try {
       const m = JSON.parse(await fsp.readFile(path.join(modelDir(key), "model.json"), "utf8"));
       await fsp.access(path.isAbsolute(m.files[0]) ? m.files[0] : path.join(modelDir(key), m.files[0]));
@@ -173,7 +196,7 @@ export async function createStation(opts = {}){
       if (!r.ok) throw new Error(`Hugging Face answered ${r.status} for ${name}.`);
       const out = fs.createWriteStream(part, {flags: have ? "a" : "w"});
       try {
-        for await (const c of r.body){ hash.update(c); dl.done += c.length; if (!out.write(c)) await once(out, "drain"); }
+        for await (const c of r.body){ hash.update(c); dl.done += c.length; pace(dl); if (!out.write(c)) await once(out, "drain"); }
       } finally { await new Promise(res => out.end(res)); }
     }
     const size = (await fsp.stat(part)).size;
@@ -182,12 +205,26 @@ export async function createStation(opts = {}){
     await fsp.rename(part, dest);
     return name;
   }
+  /* Bytes per second, averaged over the last few seconds, for "4 minutes left". */
+  function pace(dl){
+    const now = Date.now();
+    if (!dl.t){ dl.t = now; dl.mark = dl.done; return; }
+    if (now - dl.t < 1000) return;
+    const r = (dl.done - dl.mark) / ((now - dl.t) / 1000);
+    dl.rate = Math.round(dl.rate ? dl.rate * 0.6 + r * 0.4 : r); dl.t = now; dl.mark = dl.done;
+  }
+  /* Start (or resume) a download. Returns a promise that settles when it ends: true if the model is now installed. */
   function install(key){
     const m = catalog().find(x => x.key === key);
     if (!m || !m.repo) throw new HttpError(404, "Unknown model.");
-    if (st.downloads[key] && !st.downloads[key].error) return;
-    const dl = st.downloads[key] = {done: 0, total: 0, file: "", error: ""}, ac = st.aborts[key] = new AbortController();
-    (async () => {
+    if (st.downloads[key] && !st.downloads[key].error) return st.jobs[key];
+    const dl = st.downloads[key] = {done: 0, total: 0, file: "", error: "", rate: 0}, ac = st.aborts[key] = new AbortController();
+    return st.jobs[key] = (async () => {
+      if (opts.mock){   // a pretend download, so the demo shows what a real one looks like
+        dl.total = Math.round((m.gb || 1) * 1e9); dl.file = "demo.gguf";
+        for (let i = 1; i <= 20; i++){ await sleep(opts.mockInstallMs ?? 150); if (ac.signal.aborted) throw new Error("aborted"); dl.done = Math.round(dl.total * i / 20); dl.rate = 41.6e6; }
+        st.mockHave.add(key); delete st.downloads[key]; return true;
+      }
       const files = await resolveFiles(m), dir = modelDir(key);
       dl.total = files.reduce((a, f) => a + f.size, 0);
       await fsp.mkdir(dir, {recursive: true});
@@ -195,12 +232,12 @@ export async function createStation(opts = {}){
       const names = [];
       for (const f of files){ dl.file = path.basename(f.path); names.push(await fetchFile(m, f, dir, dl, ac.signal)); }
       await fsp.writeFile(path.join(dir, "model.json"), JSON.stringify({key, repo: m.repo, files: names, size: dl.total, at: Date.now()}));
-      delete st.downloads[key];
-    })().catch(e => { dl.error = ac.signal.aborted ? "Paused. Press Install to pick up where it stopped." : String(e?.message || e); }).finally(() => { delete st.aborts[key]; });
+      delete st.downloads[key]; return true;
+    })().catch(e => { dl.error = ac.signal.aborted ? "Paused. Press Install to pick up where it stopped." : String(e?.message || e); dl.rate = 0; return false; }).finally(() => { delete st.aborts[key]; delete st.jobs[key]; });
   }
   async function removeModel(key){
     if (st.running?.key === key) await stopModel();
-    st.aborts[key]?.abort(); delete st.downloads[key];
+    st.aborts[key]?.abort(); delete st.downloads[key]; st.mockHave.delete(key);
     await fsp.rm(modelDir(key), {recursive: true, force: true});   // for a model added by file path this removes only our note about it, never the player's file
     const i = cfg.custom.findIndex(m => m.key === key);
     if (i >= 0){ cfg.custom.splice(i, 1); await saveCfg(); }
@@ -226,22 +263,37 @@ export async function createStation(opts = {}){
 
   /* ---------- running a model ---------- */
   const freePort = () => new Promise((res, rej) => { const s = net.createServer(); s.once("error", rej); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => res(p)); }); });
-  function llamaBin(){
-    if (opts.llamaBin) return opts.llamaBin;
-    if (process.env.CZ_LLAMA_SERVER) return process.env.CZ_LLAMA_SERVER;
-    const local = path.join(home, "bin", process.platform === "win32" ? "llama-server.exe" : "llama-server");
-    return fs.existsSync(local) ? local : "llama-server";
+  /* Where the engine is. In order: one named outright, the one shipped inside the app, one this station fetched earlier,
+     one the player put in ~/.cartridge-zone/bin. If there is none, fetch the pinned build once (see engine.mjs). */
+  const engineHome = path.join(home, "engine", (opts.enginePin || ENGINE).tag);
+  function engineNow(){
+    const named = opts.llamaBin || process.env.CZ_LLAMA_SERVER;
+    if (named) return {bin: named, dir: path.isAbsolute(named) ? path.dirname(named) : ""};
+    return findEngine([...(opts.engineDirs || []), engineHome, path.join(home, "bin")]);
   }
+  function ensureEngine(){
+    const have = engineNow(); if (have) return Promise.resolve(have);
+    if (opts.engineFetch === false) return Promise.resolve({bin: "llama-server", dir: ""});   // whatever is on the PATH
+    if (st.engineP) return st.engineP;
+    const e = st.engine = {done: 0, total: 0, error: ""};
+    return st.engineP = fetchEngine(engineHome, {base: opts.engineBase, pin: opts.enginePin, onProgress: (d, t) => { e.done = d; e.total = t; }})
+      .then(r => { st.engine = null; return r; }, err => { e.error = err.message; throw new HttpError(502, err.message, "no_engine"); })
+      .finally(() => { st.engineP = null; });
+  }
+  const engineEnv = dir => !dir ? process.env : {...process.env, ...(process.platform === "linux" ? {LD_LIBRARY_PATH: [dir, process.env.LD_LIBRARY_PATH].filter(Boolean).join(":")} : {})};
   async function stopModel(){
     const run = st.running; st.running = null;
     if (!run?.child || run.child.exitCode !== null) return;
     run.child.kill();
     await Promise.race([once(run.child, "exit"), sleep(5000).then(() => { try { run.child.kill("SIGKILL"); } catch {} })]);
   }
-  async function runModel(key){
-    if (st.running?.key === key) return;
-    if (st.starting) throw new HttpError(409, "Another model is still starting.");
+  function runModel(key){
+    if (st.running?.key === key) return Promise.resolve();
+    if (st.starting) return st.starting.key === key ? st.startP : Promise.reject(new HttpError(409, "Another model is still starting."));
     st.starting = {key}; st.error = "";
+    return st.startP = startModel(key).finally(() => { st.starting = null; st.startP = null; });
+  }
+  async function startModel(key){
     let child = null;
     try {
       await stopModel();
@@ -255,13 +307,15 @@ export async function createStation(opts = {}){
         if (!inst) throw new HttpError(404, "That model isn't installed on this computer.");
         if (opts.mock) st.running = {key, name: m.name, kind: "mock", model: key};
         else {
+          const eng = await ensureEngine();
           const p = await freePort(), file = path.isAbsolute(inst.files[0]) ? inst.files[0] : path.join(modelDir(key), inst.files[0]);
-          const args = ["-m", file, "--host", "127.0.0.1", "--port", String(p), "-c", String(m.ctx || 8192), "-ngl", "999", "--jinja", ...(m.args || []), ...(opts.llamaArgs || [])];
-          child = spawn(llamaBin(), args, {stdio: ["ignore", "pipe", "pipe"]});
+          // No -ngl: llama.cpp puts as many layers on the GPU as fit and the rest on the CPU, which is what we want on any machine.
+          const args = ["-m", file, "--host", "127.0.0.1", "--port", String(p), "-c", String(m.ctx || 8192), "--jinja", "--no-webui", ...(m.think ? ["--reasoning", "off"] : []), ...(m.custom && Array.isArray(m.args) ? m.args : []), ...(opts.llamaArgs || [])];
+          child = spawn(eng.bin, args, {stdio: ["ignore", "pipe", "pipe"], env: engineEnv(eng.dir)});
           let log = ""; const keep = d => { log = (log + d).slice(-3000); };
           child.stdout.on("data", keep); child.stderr.on("data", keep);
           const failed = new Promise((_, rej) => {
-            child.once("error", e => rej(new HttpError(500, e.code === "ENOENT" ? "Couldn't find llama-server, the program that runs models. Install llama.cpp, or set CZ_LLAMA_SERVER to the path of llama-server." : `Couldn't start llama-server: ${e.message}`, "no_llama")));
+            child.once("error", e => rej(new HttpError(500, e.code === "ENOENT" ? "Couldn't find the model engine (llama-server). Reinstall Cartridge Zone, or set CZ_LLAMA_SERVER to the path of llama-server." : `Couldn't start the model engine: ${e.message}`, "no_llama")));
             child.once("exit", code => rej(new HttpError(500, `${m.name} stopped while loading (exit ${code}). ${log.trim().split("\n").slice(-3).join(" ").slice(0, 400)}`)));
           });
           const healthy = (async () => {
@@ -278,12 +332,25 @@ export async function createStation(opts = {}){
           child.once("exit", code => { if (st.running === run){ st.running = null; st.error = `${m.name} stopped unexpectedly (exit ${code}).`; } });
         }
       }
-      cfg.last = key; saveCfg();
+      cfg.last = key; st.lastUse = Date.now(); saveCfg();
     } catch (e) {
       if (child && child.exitCode === null && !child.killed) try { child.kill(); } catch {}
       st.error = e.message; throw e;
-    } finally { st.starting = null; }
+    }
   }
+  /* A game shouldn't need anyone to press Start: the first request starts the model used last (or the only one there is). */
+  async function ensureRunning(){
+    if (st.running) return;
+    if (st.startP){ await st.startP.catch(() => {}); if (st.running) return; }
+    const have = (await listModels()).filter(m => m.installed), pick = have.find(m => m.key === cfg.last) || have[0];
+    if (!pick) throw new HttpError(503, "No model is installed on this computer yet. Open Cartridge Zone on it and finish setting up.", "no_model");
+    await runModel(pick.key);
+  }
+  /* The app lives in the tray, so a model nobody is using shouldn't sit in memory. The next request starts it again. */
+  timers.push(setInterval(() => {
+    const run = st.running;
+    if (run?.kind === "llama" && cfg.idleMin > 0 && !st.waiting && !st.starting && Date.now() - st.lastUse > cfg.idleMin * 60000){ st.idled = run.name; stopModel(); }
+  }, opts.idleCheckMs || 30000));
 
   /* ---------- chat ---------- */
   /* One generation at a time: a GPU runs one stream well and two badly. Later requests wait their turn. */
@@ -295,8 +362,8 @@ export async function createStation(opts = {}){
   }
   const speedOf = (tokens, t0, first) => { const s = Math.max(0.05, (Date.now() - (first || t0)) / 1000); return +(tokens / s).toFixed(1); };
   async function upstream(body, signal){
-    const run = st.running;
-    if (!run) throw new HttpError(503, "No model is running on this computer yet. Open Cartridge Zone on it and start one.", "no_model");
+    await ensureRunning();
+    const run = st.running; st.lastUse = Date.now(); st.idled = "";
     const b = normalize(body, run);
     if (run.kind === "mock") return {run, b, mock: mockText(b, st.mockN++)};
     let r;
@@ -343,23 +410,70 @@ export async function createStation(opts = {}){
 
   /* ---------- pairing and devices ---------- */
   const lanUrls = () => lanAddresses().map(a => `http://${a}:${port}`);
+  /* A code to type, and a link that carries a longer one-time key for the phone's camera. The key rides in the link's
+     fragment, which browsers never send to a server; the phone's page posts it back here to pair. */
   function pairStart(){
-    st.pair = {code: String(crypto.randomInt(0, 1e6)).padStart(6, "0"), expires: Date.now() + 5 * 60000, tries: 0};
-    return {code: st.pair.code, expires: st.pair.expires, lan: cfg.lan, urls: cfg.lan ? lanUrls() : []};
+    st.pair = {code: String(crypto.randomInt(0, 1e6)).padStart(6, "0"), key: crypto.randomBytes(16).toString("base64url"), expires: Date.now() + 5 * 60000, tries: 0};
+    const urls = cfg.lan ? lanUrls() : [], link = urls[0] ? `${urls[0]}/#pair=${st.pair.key}` : "";
+    return {code: st.pair.code, expires: st.pair.expires, lan: cfg.lan, urls, link, qr: link ? qrSvg(link) : ""};
   }
   async function pair(b, origin){
     const p = st.pair;
-    if (!p || Date.now() > p.expires){ st.pair = null; throw new HttpError(410, "There's no pairing code waiting. On your computer, open Cartridge Zone, go to Console and press Pair a device.", "no_code"); }
-    const got = Buffer.from(String(b.code ?? "").replace(/\D/g, "").padEnd(6, "x").slice(0, 6)), want = Buffer.from(p.code);
+    if (!p || Date.now() > p.expires){ st.pair = null; throw new HttpError(410, "There's no pairing code waiting. On your computer, open Cartridge Zone, go to Models and press Add a phone.", "no_code"); }
+    const byKey = typeof b.key === "string" && b.key.length > 0;
+    const got = byKey ? Buffer.from(sha(b.key)) : Buffer.from(String(b.code ?? "").replace(/\D/g, "").padEnd(6, "x").slice(0, 6)), want = Buffer.from(byKey ? sha(p.key) : p.code);
     if (!crypto.timingSafeEqual(got, want)){
       if (++p.tries >= 5) st.pair = null;
-      throw new HttpError(401, st.pair ? "That code doesn't match. Check the six digits on your computer." : "Too many wrong tries. Make a new code on your computer.", "bad_code");
+      throw new HttpError(401, byKey ? "That pairing link has expired. Scan a new code from your computer." : st.pair ? "That code doesn't match. Check the six digits on your computer." : "Too many wrong tries. Make a new code on your computer.", "bad_code");
     }
     st.pair = null;   // a code pairs one device
     const token = crypto.randomBytes(32).toString("base64url");
     const device = {id: crypto.randomBytes(6).toString("hex"), name: clean(b.name, 40) || "A device", hash: sha(token), at: Date.now(), last: Date.now(), origin: clean(origin, 80)};
     cfg.devices.push(device); await saveCfg();
     return {token, device: {id: device.id, name: device.name}, station: cfg.name};
+  }
+
+  /* ---------- first run: look at the computer, fetch the right model, start it ---------- */
+  async function hardware(){
+    if (st.hw) return st.hw;
+    if (opts.hardware) return st.hw = opts.hardware;
+    const eng = opts.mock ? null : engineNow();
+    return st.hw = await detectHardware(eng?.bin, {env: engineEnv(eng?.dir || "")});
+  }
+  const appInfo = () => { let a = {}; try { a = opts.app?.info() || {}; } catch {} return {shell: !!opts.app, version: VERSION, engine: ENGINE.tag, idleMin: cfg.idleMin, ...a, updates: cfg.updates !== false}; };
+  async function appSet(b){
+    if (typeof b.updates === "boolean") cfg.updates = b.updates;
+    if (Number.isFinite(b.idleMin) && b.idleMin >= 0 && b.idleMin <= 720) cfg.idleMin = Math.round(b.idleMin);
+    await saveCfg();
+    if (opts.app) await opts.app.set({autostart: typeof b.autostart === "boolean" ? b.autostart : undefined, updates: typeof b.updates === "boolean" ? b.updates : undefined, install: b.install === true, check: b.check === true});
+  }
+  async function setupInfo(){
+    const hw = await hardware();
+    return {hardware: {...hw, summary: describeHardware(hw)}, recommend: recommend(hw, catalog(), TIER_ORDER), done: !!cfg.setup.done, state: st.setup, app: appInfo()};
+  }
+  const whenIdle = async () => { for (let i = 0; i < 1200 && st.waiting; i++) await sleep(500); };
+  /* One press does all of it: settings, engine, a small model to start playing on, then the best one this computer can run.
+     Pressing it again after a pause or a failure carries on from where things stopped. */
+  function setupStart(b = {}){
+    if (st.setupP) return st.setupP;
+    st.setup = {phase: "engine", pick: "", starter: "", error: ""};
+    const need = async key => { if (await installed(key)) return; if (!(await install(key))) throw new Error(st.downloads[key]?.error || "The download stopped."); };
+    return st.setupP = (async () => {
+      if (typeof b.lan === "boolean") await setLan(b.lan);
+      await appSet({autostart: b.autostart, updates: b.updates});
+      if (!opts.mock) await ensureEngine();
+      st.hw = null;   // with the engine here, ask it about the GPU
+      const rec = recommend(await hardware(), catalog(), TIER_ORDER);
+      const pick = st.setup.pick = catalog().find(m => m.key === b.model && m.repo)?.key || rec.best;
+      if (pick !== rec.starter && b.quick !== false && !(await installed(pick))){
+        st.setup.starter = rec.starter; st.setup.phase = "starter";
+        await need(rec.starter);
+        if (!st.running) await runModel(rec.starter);
+      }
+      st.setup.phase = "model"; await need(pick);
+      st.setup.phase = "switch"; await whenIdle(); await runModel(pick);
+      st.setup.phase = "done"; cfg.setup = {done: true, at: Date.now(), model: pick}; await saveCfg();
+    })().catch(e => { st.setup.error = String(e?.message || e); st.setup.phase = "stopped"; }).finally(() => { st.setupP = null; });
   }
 
   /* ---------- library: carts and single-file games kept on this computer ---------- */
@@ -385,6 +499,7 @@ export async function createStation(opts = {}){
 
   /* ---------- http ---------- */
   const status = () => ({app: "cartridge-zone-station", version: VERSION, name: cfg.name, mock: !!opts.mock,
+    setup: {done: !!cfg.setup.done, ...st.setup}, engine: st.engine, idled: st.idled || "", devices: cfg.devices.length,
     running: st.running ? {key: st.running.key, name: st.running.name, kind: st.running.kind} : null, starting: st.starting?.key || null, error: st.error,
     downloads: st.downloads, waiting: st.waiting, last: cfg.last, lan: {on: cfg.lan, urls: cfg.lan ? lanUrls() : []}, server: cfg.server?.url || ""});
   const ownHosts = () => new Set(["127.0.0.1", "localhost", "[::1]", ...lanAddresses(), os.hostname().toLowerCase(), os.hostname().toLowerCase().replace(/\.local$/, "") + ".local", ...(opts.hosts || [])]);
@@ -400,6 +515,16 @@ export async function createStation(opts = {}){
     const live = path.join(root, "index.html");
     try { if (fs.readFileSync(live, "utf8").includes("stationBoot")) return live; } catch {}
     return path.join(root, "dev.html");   // until the desktop support is promoted to the live page
+  }
+  /* The page, with two changes for the app: its fonts come from this computer instead of Google's servers, and it
+     starts out in the app's own look (body.app) instead of switching to it a moment after loading. */
+  const fontsDir = opts.fonts || path.join(HERE, "fonts"), ownFonts = fs.existsSync(path.join(fontsDir, "fonts.css"));
+  async function sendPage(res){
+    let html; try { html = await fsp.readFile(pageFile(), "utf8"); } catch { throw new HttpError(404, "Not found."); }
+    if (ownFonts) html = html.replace(/<link rel="preconnect"[^>]*>/g, "").replace(/<link href="https:\/\/fonts\.googleapis\.com[^>]*>/, '<link href="/fonts/fonts.css" rel="stylesheet">');
+    const data = Buffer.from(html.replace("<body>", '<body class="app">'));
+    res.writeHead(200, {"content-type": TYPES[".html"], "cache-control": "no-store", "content-length": data.length, "x-content-type-options": "nosniff"});
+    res.end(data);
   }
   async function sendFile(res, file, headers = {}){
     let data; try { data = await fsp.readFile(file); } catch { throw new HttpError(404, "Not found."); }
@@ -435,7 +560,9 @@ export async function createStation(opts = {}){
 
     /* the page and its files */
     if (method === "GET" || method === "HEAD"){
-      if (p === "/" || p === "/index.html" || p === "/dev.html") return sendFile(res, pageFile());
+      if (p === "/" || p === "/index.html" || p === "/dev.html") return sendPage(res);
+      const font = /^\/fonts\/([\w-]+\.(?:woff2|css|txt))$/.exec(p);
+      if (font) return sendFile(res, path.join(fontsDir, font[1]), {"cache-control": "max-age=86400"});
       if (p === "/sdk/cartridge.js") return sendFile(res, path.join(root, "sdk", "cartridge.js"), allowed ? {} : {"access-control-allow-origin": "*"});
       const m = /^\/(games|community)\/([\w.\-/]+)$/.exec(p);
       if (m && !p.includes("..")) return sendFile(res, path.join(root, m[1], m[2]), {"content-security-policy": "sandbox allow-scripts allow-forms allow-modals"});   // game files never run with this origin's rights
@@ -484,7 +611,15 @@ export async function createStation(opts = {}){
     if (p.startsWith("/cz/")){
       need("admin");
       if (p === "/cz/stop" && method === "POST"){ await stopModel(); return ok(status()); }
-      if (p === "/cz/pair/start" && method === "POST") return ok(pairStart());
+      if (p === "/cz/pair/start" && method === "POST"){ if ((await readJson(req)).lan === true && !cfg.lan) await setLan(true); return ok(pairStart()); }
+      if (p === "/cz/setup" && method === "GET") return ok(await setupInfo());
+      if (p === "/cz/setup" && method === "POST"){
+        const b = await readJson(req);
+        if (b.skip === true){ cfg.setup = {done: true, at: Date.now(), model: ""}; await saveCfg(); } else setupStart(b);
+        return ok(status());
+      }
+      if (p === "/cz/app" && method === "GET") return ok(appInfo());
+      if (p === "/cz/app" && method === "POST"){ await appSet(await readJson(req)); return ok(appInfo()); }
       if (p === "/cz/devices" && method === "GET") return ok({devices: cfg.devices.map(d => ({id: d.id, name: d.name, at: d.at, last: d.last, origin: d.origin}))});
       const dev = /^\/cz\/devices\/([0-9a-f]+)$/.exec(p);
       if (dev && method === "DELETE"){ cfg.devices = cfg.devices.filter(d => d.id !== dev[1]); await saveCfg(); return ok(); }
@@ -526,10 +661,13 @@ export async function createStation(opts = {}){
   }
   port = (await listen("127.0.0.1", opts.port ?? DEFAULT_PORT)).address().port;
   if (opts.lan ?? cfg.lan) await setLan(true);
+  if (opts.catalogUrl){ refreshCatalog(); timers.push(setInterval(refreshCatalog, 24 * 3600000)); }
+  for (const t of timers) t.unref?.();
 
   return {
-    port, url: `http://127.0.0.1:${port}`, home, cfg, state: st, status, listModels, runModel, stopModel, install, pairStart, setLan, lanUrls,
+    port, url: `http://127.0.0.1:${port}`, home, cfg, state: st, status, listModels, runModel, stopModel, install, pairStart, setLan, lanUrls, setupStart, setupInfo, refreshCatalog, ensureEngine,
     async close(){
+      for (const t of timers) clearInterval(t);
       for (const a of Object.values(st.aborts)) a.abort();
       await stopModel();
       for (const s of servers){ s.closeAllConnections?.(); await new Promise(r => s.close(r)); }
@@ -538,10 +676,10 @@ export async function createStation(opts = {}){
   };
 }
 
-/* node desktop/station.mjs [--port 7717] [--lan] [--mock] [--home DIR] [--page FILE] */
+/* node desktop/station.mjs [--port 7717] [--lan] [--mock] [--fresh] [--home DIR] [--page FILE] */
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)){
   const a = process.argv.slice(2), val = k => { const i = a.indexOf(k); return i >= 0 ? a[i + 1] : undefined; };
-  const station = await createStation({port: val("--port") ? +val("--port") : undefined, lan: a.includes("--lan") || undefined, mock: a.includes("--mock"), home: val("--home"), page: val("--page")});
+  const station = await createStation({port: val("--port") ? +val("--port") : undefined, lan: a.includes("--lan") || undefined, mock: a.includes("--mock"), mockFresh: a.includes("--fresh"), home: val("--home"), page: val("--page"), catalogUrl: a.includes("--mock") ? "" : CATALOG_URL});
   console.log(`Cartridge Zone is running at ${station.url}${station.cfg.lan ? "\nOn your phone (same Wi-Fi): " + station.lanUrls().join("  ") : ""}`);
   const stop = async () => { await station.close(); process.exit(0); };
   process.on("SIGINT", stop); process.on("SIGTERM", stop);

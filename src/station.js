@@ -1,8 +1,20 @@
 /* ---------- the desktop app (desktop/station.mjs) ----------
    When this page is served by the app, or has been paired with it, the "local" runtime is the app: models are downloaded,
    stored and run on that computer, outside the browser. A phone on the same Wi-Fi loads this same page from the computer,
-   pairs with a six-digit code, and plays through the computer's model. */
+   pairs by scanning a code, and plays through the computer's model. */
 const STATION_DEFAULT = "http://127.0.0.1:7717";
+const APP_RELEASES = "https://github.com/cpaik/cartridge-zone/releases/latest";
+const SHELL = /Electron\//.test(navigator.userAgent);
+const CZ_MARK = `<svg viewBox="0 0 1024 1024" width="72" height="72" aria-hidden="true"><defs><linearGradient id="czbg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#232634"/><stop offset="1" stop-color="#0b0c10"/></linearGradient><linearGradient id="czc" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a590ff"/><stop offset="1" stop-color="#6a45f5"/></linearGradient></defs><rect x="60" y="60" width="904" height="904" rx="204" fill="url(#czbg)"/><path d="M296 232h432a40 40 0 0 1 40 40v448a40 40 0 0 1-40 40h-52v-72H348v72h-52a40 40 0 0 1-40-40V272a40 40 0 0 1 40-40z" fill="url(#czc)"/><rect x="330" y="296" width="364" height="250" rx="22" fill="#0b0c10"/><path d="M468 356l126 65-126 65z" fill="#c4ff3e"/><g fill="#ddd5ff"><rect x="388" y="716" width="30" height="76" rx="6"/><rect x="442" y="716" width="30" height="76" rx="6"/><rect x="496" y="716" width="30" height="76" rx="6"/><rect x="550" y="716" width="30" height="76" rx="6"/><rect x="604" y="716" width="30" height="76" rx="6"/></g></svg>`;
+const stSame = () => ST.on && ST.base === location.origin;   // this page was served by the app itself
+const fmtGb = b => (b / 1e9).toFixed(b >= 1e10 ? 0 : 1) + " GB";
+const fmtRate = r => r >= 1e6 ? (r / 1e6).toFixed(1) + " MB/s" : Math.max(1, Math.round(r / 1e3)) + " KB/s";
+const fmtLeft = s => s < 60 ? "under a minute left" : s < 3600 ? `${Math.round(s / 60)} min left` : `${(s / 3600).toFixed(1)} h left`;
+const stPct = d => d.total ? Math.min(100, Math.round(d.done / d.total * 100)) : 0;
+const dlText = d => d.total ? `${fmtGb(d.done)} of ${fmtGb(d.total)}${d.rate ? ` · ${fmtRate(d.rate)} · ${fmtLeft((d.total - d.done) / d.rate)}` : ""}` : "Looking it up…";
+const dlBar = d => `<div class="dl"><div class="dlb"><i style="width:${stPct(d)}%"></i></div><span>${dlText(d)}</span></div>`;
+const tierPill = t => `<span class="tier t-${esc(t)}">${esc(ST.tiers[t]?.name || t)}</span>`;
+
 async function stFetch(path, o = {}){
   let r;
   try { r = await fetch(ST.base + path, {method:o.method || (o.body ? "POST" : "GET"), headers:{...(o.body ? {"Content-Type":"application/json"} : {}), ...(DB.station.token ? {Authorization:"Bearer " + DB.station.token} : {})}, body:o.body ? JSON.stringify(o.body) : undefined, signal:o.signal}); }
@@ -18,32 +30,77 @@ async function stationHello(base){
   if (!DB.station.seen || DB.station.base !== base){ DB.station.seen = 1; DB.station.base = base; DB.rt = "local"; save(); }
   return h;
 }
+/* Inside the app the page wears the app's look: a title bar it draws itself, client-style tabs, a status bar. */
+function stationSkin(){
+  const on = stSame(); document.body.classList.toggle("app", on);
+  if (on && SHELL) document.body.classList.add("shell", /Mac/i.test(navigator.userAgent) ? "mac" : /Windows/i.test(navigator.userAgent) ? "win" : "linux");
+  document.querySelectorAll("#nav a[data-app]").forEach(a => { a.dataset.web = a.dataset.web || a.textContent; a.textContent = on ? a.dataset.app : a.dataset.web; });
+  $("#consoleH").textContent = on ? "Models" : "Your console"; $("#consoleLede").hidden = on;
+  const p1 = $("#pitch1"); p1.dataset.web = p1.dataset.web || p1.innerHTML;
+  p1.innerHTML = on ? `<b>Set up once</b>The app picks the right model for your computer and keeps it on disk. Change it any time on the <a href="#console">Models</a> page.` : p1.dataset.web;
+}
 /* Called once at start. Only looks where the app can actually be: the origin that served this page over plain http, or an
    address this browser was paired with before. The hosted site never probes a visitor's machine uninvited. */
 async function stationBoot(){
   const same = location.protocol === "http:" ? location.origin : "";
+  const key = /^#pair=([\w-]{8,64})$/.exec(location.hash)?.[1];   // arrived by scanning the code on the computer's screen
+  if (key) history.replaceState(null, "", location.pathname + "#portal");
   for (const base of [...new Set([same, DB.station.base].filter(Boolean))]){
     try { await stationHello(base); break; } catch {}
   }
+  stationSkin();
   if (!ST.on) return false;
-  if (ST.level === "none") openPairDlg();
-  else stationRefresh().then(() => { stationPullCarts(); if (DB.rt === "local" && ST.status?.running && !S.loaded) loadRuntime("local"); });
+  if (ST.level === "none"){
+    let paired = false;
+    if (key) try { await stationPaired(await stFetch("/cz/pair", {body:{key, name:stationDeviceName()}})); paired = true; } catch (e) { toast(e.message); }
+    if (!paired){ stationBar(); openPairDlg(); }
+    return true;
+  }
+  stationRefresh().then(async () => {
+    stationPullCarts();
+    if (ST.level === "admin"){
+      try { ST.info = await stFetch("/cz/setup"); } catch {}
+      if (!ST.status?.setup?.done && !ST.models.some(m => m.installed)) return openSetup();
+      if (["engine", "starter", "model", "switch"].includes(ST.status?.setup?.phase)) return openSetup();   // the window was closed mid-setup
+    }
+    if (DB.rt === "local" && ST.status?.running && !S.loaded) loadRuntime("local");
+  });
   return true;
 }
 async function stationRefresh(){
   if (!ST.on || ST.level === "none") return;
+  clearTimeout(ST.poll);
   try {
     const j = await stFetch("/cz/models"); ST.models = j.models; ST.tiers = j.tiers; ST.order = j.order; ST.status = j.status; ST.name = j.status.name; ST.note = "";
-    if (ST.level === "admin"){ ST.devices = (await stFetch("/cz/devices")).devices; }
+    if (ST.level === "admin"){ ST.devices = (await stFetch("/cz/devices")).devices; ST.app = await stFetch("/cz/app"); }
     ST.library = (await stFetch("/cz/library")).items;
-    if (S.loaded === "local" && !ST.status.running){ S.loaded = null; S.loadedModel = null; S.engine = null; }   // the model was stopped on the computer
-    else if (S.loaded === "local") S.localModel = ST.status.running.name;
+    if (S.loaded === "local" && !ST.status.running && !ST.status.starting && !ST.status.idled){ S.loaded = null; S.loadedModel = null; S.engine = null; }   // stopped on the computer (asleep is fine: it wakes on the next line)
+    else if (S.loaded === "local" && ST.status.running) S.localModel = ST.status.running.name;
   } catch (e) { ST.note = e.message; if (e.code === "pair") openPairDlg(); }
-  renderRt(); if (G) renderGate();
-  const busy = ST.status && (ST.status.starting || Object.values(ST.status.downloads || {}).some(d => !d.error));
-  clearTimeout(ST.poll); if (busy && $("#v-console").classList.contains("on")) ST.poll = setTimeout(stationRefresh, 900);
+  const sig = JSON.stringify([ST.status?.running?.key, ST.status?.starting, ST.models.map(m => m.installed), ST.note, S.loaded]);
+  if (sig !== ST.sig){ ST.sig = sig; renderRt(); if (G) renderGate(); }
+  stationBar();
+  if (!$("#setupDlg").hidden) renderSetup();
+  // Redraw the Models page as downloads move, but never under a finger or a half-typed field.
+  if ($("#v-console").classList.contains("on") && !ST.down && !document.activeElement?.matches?.("#consoleBody input, #consoleBody select, #consoleBody textarea")) renderConsole();
+  const s = ST.status, busy = s && (s.starting || s.engine || Object.values(s.downloads || {}).some(d => !d.error) || ["engine", "starter", "model", "switch"].includes(s.setup?.phase) || ["checking", "downloading"].includes(ST.app?.update?.state));
+  ST.poll = setTimeout(stationRefresh, busy ? 900 : 15000);
 }
-const stationGateText = () => { const r = ST.status?.running; return r ? `${r.name} is running on ${ST.name}. Nothing to download here.` : ST.models.some(m => m.installed) ? `Plays on ${ST.name}, outside this browser. Starting takes a few seconds.` : ST.level === "admin" ? "No model is installed on this computer yet. Pick one on the Console page." : `No model is installed on ${ST.name} yet. Install one there first.`; };
+/* The strip along the bottom of the app: what's running, what's downloading, whether a phone can join. */
+function stationBar(){
+  if (!stSame()) return;
+  const s = ST.status || {}, run = s.running, dls = Object.entries(s.downloads || {}).filter(([, d]) => !d.error), have = ST.models.some(m => m.installed);
+  $("#gpuDot").className = "dot" + (run ? " y" : "");
+  if (!S.loading && / is running on /.test($("#ptxt").textContent)) $("#ptxt").textContent = "";   // the chip beside it already says so
+  $("#gpuTxt").textContent = ST.level === "none" ? "Not paired yet" : run ? `${run.name} · ready` : s.starting ? "Starting the model…" : have ? "Model asleep · wakes when you play" : "No model yet";
+  const pills = [];
+  if (dls.length){ const [k, d] = dls[0], m = ST.models.find(x => x.key === k); pills.push(`<a class="pill hot" href="#console">↓ <b>${esc(m?.name || "Model")}</b>${d.total ? ` ${stPct(d)}%` : ""}${d.rate ? ` · ${fmtRate(d.rate)}` : ""}</a>`); }
+  if (ST.level === "admin") pills.push(`<a class="pill opt" href="#console">Phone play <b>${s.lan?.on ? (s.devices ? `${s.devices} paired` : "on") : "off"}</b></a>`);
+  else pills.push(`<span class="pill opt">Playing through <b>${esc(ST.name)}</b></span>`);
+  if (ST.app?.update?.state === "ready") pills.push(`<a class="pill hot" href="#" data-st="app:install">Update ready · <b>Restart</b></a>`);
+  $("#stBar").innerHTML = pills.join("");
+}
+const stationGateText = () => { const r = ST.status?.running; return r ? `${r.name} is running on ${ST.name}. Nothing to download here.` : ST.models.some(m => m.installed) ? `Plays on ${ST.name}, outside this browser. Starting takes a few seconds.` : ST.level === "admin" ? "No model is installed on this computer yet. Setting up takes one press." : `No model is installed on ${ST.name} yet. Finish setting up there first.`; };
 /* Make sure a model is running on the computer, starting the last one used if needed. Returns its name. */
 async function stationReady(){
   if (ST.level === "none") throw Object.assign(new Error("Pair this device with your computer first."), {code:"pair"});
@@ -51,7 +108,7 @@ async function stationReady(){
   if (ST.note) throw new Error(ST.note);
   if (!ST.status.running){
     const have = ST.models.filter(m => m.installed), pick = have.find(m => m.key === ST.status.last) || have[0];
-    if (!pick) throw new Error(ST.level === "admin" ? "No model is installed on this computer yet. Pick one on the Console page." : `No model is installed on ${ST.name} yet. Install one there first.`);
+    if (!pick) throw new Error(ST.level === "admin" ? "No model is installed on this computer yet." : `No model is installed on ${ST.name} yet. Finish setting up there first.`);
     progress(0.5, `Starting ${pick.name} on ${ST.name}. Large models take a minute to load…`);
     ST.status = await stFetch("/cz/run", {body:{key:pick.key}});
   }
@@ -59,22 +116,24 @@ async function stationReady(){
 }
 
 /* ---------- pairing ---------- */
+const stationDeviceName = () => (PR().name ? PR().name + "'s " : "") + (/iPhone/.test(navigator.userAgent) ? "iPhone" : /iPad/.test(navigator.userAgent) ? "iPad" : /Android/.test(navigator.userAgent) ? "phone" : "browser");
+async function stationPaired(j){
+  DB.station = {base:ST.base, token:j.token, name:j.station, seen:1}; DB.rt = "local"; save();
+  ST.on = true; ST.level = "play"; ST.name = j.station; $("#pairDlg").hidden = true; $("#pairCode").value = "";
+  toast(`Paired with ${j.station}`); await stationRefresh(); stationPullCarts(); if ($("#v-console").classList.contains("on")) renderConsole();
+  if (ST.status?.running || ST.models.some(m => m.installed)) loadRuntime("local");
+}
 function openPairDlg(base){
   if (base) ST.base = base;
-  $("#pairP").innerHTML = `On your computer, open Cartridge Zone, go to <b>Console</b> and press <b>Pair a device</b>. Type the six digits it shows.`;
-  $("#pairName").value = $("#pairName").value || (PR().name ? PR().name + "'s " : "") + (/iPhone/.test(navigator.userAgent) ? "iPhone" : /iPad/.test(navigator.userAgent) ? "iPad" : /Android/.test(navigator.userAgent) ? "phone" : "browser");
+  $("#pairP").innerHTML = `On your computer, open Cartridge Zone, go to <b>Models</b> and press <b>Add a phone</b>. Scan the code it shows with this device's camera, or type the six digits here.`;
+  $("#pairName").value = $("#pairName").value || stationDeviceName();
   $("#pairStatus").textContent = ""; $("#pairDlg").hidden = false; setTimeout(() => $("#pairCode").focus(), 50);
 }
 $("#pairClose").onclick = () => { $("#pairDlg").hidden = true; };
 $("#pairForm").onsubmit = async e => {
   e.preventDefault(); $("#pairGo").disabled = true; $("#pairStatus").textContent = "Checking…";
-  try {
-    const j = await stFetch("/cz/pair", {body:{code:$("#pairCode").value, name:$("#pairName").value}});
-    DB.station = {base:ST.base, token:j.token, name:j.station, seen:1}; DB.rt = "local"; save();
-    ST.on = true; ST.level = "play"; ST.name = j.station; $("#pairDlg").hidden = true; $("#pairCode").value = "";
-    toast(`Paired with ${j.station}`); await stationRefresh(); stationPullCarts(); if ($("#v-console").classList.contains("on")) renderConsole();
-    if (ST.status?.running || ST.models.some(m => m.installed)) loadRuntime("local");
-  } catch (err) { $("#pairStatus").textContent = err.message; }
+  try { await stationPaired(await stFetch("/cz/pair", {body:{code:$("#pairCode").value, name:$("#pairName").value}})); }
+  catch (err) { $("#pairStatus").textContent = err.message; }
   $("#pairGo").disabled = false;
 };
 /* From the hosted site: the player says the app is running here, so look for it. The browser may ask permission to reach this computer. */
@@ -83,7 +142,7 @@ async function stationConnect(){
   catch (e) { ST.on = false; toast("No desktop app answered on this computer. Start Cartridge Zone and try again."); }
   renderConsole();
 }
-function stationForget(){ DB.station = {base:"", token:"", name:"", seen:0}; if (DB.rt === "local") DB.rt = "pocket"; save(); if (S.loaded === "local"){ S.loaded = null; S.loadedModel = null; S.engine = null; } ST.on = false; ST.level = "none"; renderRt(); renderConsole(); toast("Disconnected from the desktop app"); }
+function stationForget(){ clearTimeout(ST.poll); DB.station = {base:"", token:"", name:"", seen:0}; if (DB.rt === "local") DB.rt = "pocket"; save(); if (S.loaded === "local"){ S.loaded = null; S.loadedModel = null; S.engine = null; } ST.on = false; ST.level = "none"; stationSkin(); renderRt(); renderConsole(); toast("Disconnected from the desktop app"); }
 
 /* ---------- carts kept on the computer: made on the desktop, there on the phone ---------- */
 async function stationPullCarts(){
@@ -102,43 +161,193 @@ async function stationSyncCarts(){
   toast(up || down ? `${up ? up + " saved to this computer" : ""}${up && down ? ", " : ""}${down ? down + " added here" : ""}` : "Carts are already in step"); renderConsole();
 }
 
-/* ---------- the Console panel ---------- */
-const stPct = d => d.total ? Math.min(100, Math.round(d.done / d.total * 100)) : 0;
-function stationCard(m){
-  const admin = ST.level === "admin", d = m.download, busy = !!ST.status?.starting;
-  const btn = m.running ? `<button type="button" class="ok sm" disabled>Running</button>${admin ? `<button type="button" class="ghost sm" data-st="stop">Stop</button>` : ""}`
+/* ---------- first run: one screen, one press ---------- */
+const SU = {info:null, model:"", lan:true, autostart:true, updates:true, change:false, pair:null, err:""};
+async function openSetup(){
+  $("#setupDlg").hidden = false; SU.err = ""; renderSetup();
+  try { ST.info = SU.info = await stFetch("/cz/setup"); SU.autostart = !!SU.info.app.canAutostart; } catch (e) { SU.err = e.message; }
+  renderSetup(); stationRefresh();
+}
+function closeSetup(play){
+  $("#setupDlg").hidden = true;
+  if (play){ DB.rt = "local"; save(); if (!/^#?(portal)?$/.test(location.hash)) location.hash = "#portal"; loadRuntime("local"); }
+}
+function setupPhone(){
+  const s = ST.status || {};
+  if (!s.lan?.on) return "";
+  if ((!SU.pair || SU.pair.expires < Date.now() + 20000) && !SU.pairing){ SU.pairing = true; stFetch("/cz/pair/start", {method:"POST"}).then(p => { SU.pair = p; }).catch(() => {}).finally(() => { SU.pairing = false; if (!$("#setupDlg").hidden) renderSetup(); }); }
+  const p = SU.pair;
+  return p?.qr ? `<div class="phonec" style="padding:14px"><div class="qr" style="width:132px;height:132px">${p.qr}</div><div style="flex:1 1 200px"><b>Play on your phone</b><p class="small" style="margin:4px 0 0">Point its camera at this code while it's on the same Wi-Fi. No app to install.</p><p class="small" style="margin:6px 0 0">Or open <span class="addr">${esc(p.urls[0])}</span> and enter <b>${esc(p.code)}</b>.</p></div></div>` : "";
+}
+function renderSetup(){
+  const el = $("#setupBody"), s = ST.status || {}, su = s.setup || {}, info = SU.info;
+  const aside = `<div class="setupa">${CZ_MARK}<div class="logo">CARTRIDGE<b>.</b>ZONE</div><p style="margin:0;color:#d6d9e2">Games where every character is voiced by an AI that runs on your own computer.</p><ul><li>Private. Nothing you type leaves this machine.</li><li>Free to run. No account, no subscription, no cloud bill.</li><li>Play on your phone too, through this computer.</li></ul></div>`;
+  const model = k => ST.models.find(m => m.key === k) || {key:k, name:k, gb:0, tier:"desk", by:"", note:""};
+  const running = ["engine", "starter", "model", "switch"].includes(su.phase);
+  let body;
+  if (!info || !ST.models.length) body = `<div><span class="stk">Welcome</span><h2 id="setupT">Looking at this computer…</h2></div>${SU.err ? `<p class="dn" role="alert">${esc(SU.err)}</p><div class="row"><button type="button" class="ghost" data-st="su:close">Close</button></div>` : ""}`;
+  else if (!running && su.phase !== "done" && su.phase !== "stopped"){
+    const rec = info.recommend, pick = model(SU.model || rec.best), starter = model(rec.starter), quick = pick.key !== starter.key && !pick.installed;
+    const total = (pick.installed ? 0 : pick.gb) + (quick && !starter.installed ? starter.gb : 0);
+    const opt = (key, on, title, sub, can = true) => `<div class="optrow"><button type="button" class="sw ${on && can ? "on" : ""}" role="switch" aria-checked="${!!(on && can)}" aria-label="${esc(title)}" data-st="su:${key}" ${can ? "" : "disabled"}></button><span><b style="font-weight:600">${title}</b><div class="small">${sub}</div></span></div>`;
+    body = `<div><span class="stk">Welcome</span><h2 id="setupT">Set up in one step</h2></div>
+      <div class="hwbox"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg><div><b>${esc(info.hardware.summary)}</b><div class="small">${esc(rec.why)}</div></div></div>
+      <div class="pickbox"><div class="row" style="justify-content:space-between"><span class="stk">${SU.model && SU.model !== rec.best ? "Your choice" : "Best model for this computer"}</span>${tierPill(pick.tier)}</div><b>${esc(pick.name)}</b>
+        <div class="small">${esc(pick.by)} · ${pick.gb} GB download. ${esc(pick.note)}</div>
+        ${quick ? `<div class="small" style="color:var(--ink)">You'll be playing after the first ${starter.gb} GB. A small starter model (${esc(starter.name)}) arrives first, then this one takes over by itself.</div>` : ""}
+        ${SU.change ? `<select id="suModel" aria-label="Model">${ST.models.filter(m => m.source === "download" && !m.custom).map(m => `<option value="${esc(m.key)}" ${m.key === pick.key ? "selected" : ""}>${esc(ST.tiers[m.tier]?.name || m.tier)} · ${esc(m.name)} · ${m.gb} GB${m.key === rec.best ? " · recommended" : ""}</option>`).join("")}</select>` : `<a href="#" class="small" data-st="su:change">Choose a different model</a>`}</div>
+      <div style="display:grid;gap:12px">
+        ${opt("lan", SU.lan, "Let my phone play through this computer", "Same Wi-Fi only. You pair it by scanning a code.")}
+        ${info.app.shell ? opt("updates", SU.updates, "Keep Cartridge Zone up to date", "New versions install themselves when you quit.") : ""}
+        ${info.app.shell ? opt("autostart", SU.autostart, "Start when I log in", info.app.canAutostart ? "It waits quietly in the tray, so your phone can always play." : "Available in the installed app.", info.app.canAutostart) : ""}
+      </div>
+      ${SU.err ? `<p class="small dn" role="alert" style="margin:0">${esc(SU.err)}</p>` : ""}
+      <div class="row"><button type="button" class="go" data-st="su:go" style="flex:1 1 240px;min-height:50px;font-size:18px">${total ? `Download and set up · ${total.toFixed(1)} GB` : "Set up"}</button><button type="button" class="ghost" data-st="su:skip" style="min-height:50px">I'll choose myself</button></div>
+      <p class="small" style="margin:0">The model downloads from Hugging Face and is stored on this computer. After that, nothing you type leaves it.</p>`;
+  } else {
+    const pick = model(su.pick), starter = su.starter ? model(su.starter) : null, run = s.running, order = ["engine", "starter", "model", "switch", "done"], at = order.indexOf(su.phase);
+    const step = (state, n, title, sub) => `<li class="${state}"><span class="n">${state === "done" ? "✓" : n}</span><div><b style="font-weight:600">${title}</b>${sub ? `<div class="small">${sub}</div>` : ""}</div></li>`;
+    const dlStep = (m, phase, n, label) => { const d = s.downloads?.[m.key], st = m.installed ? "done" : su.phase === phase ? "now" : at > order.indexOf(phase) ? "done" : "wait"; return step(st, n, `${label}: ${esc(m.name)}`, m.installed ? "Downloaded and checked." : d && !d.error ? dlBar(d) : st === "wait" ? `${m.gb} GB` : d?.error ? esc(d.error) : "Starting…"); };
+    let n = 0;
+    const steps = [step(su.phase === "engine" ? "now" : su.phase === "stopped" && !su.pick ? "wait" : "done", ++n, "Model engine", su.phase === "engine" ? (s.engine?.total ? `Downloading… ${Math.round(s.engine.done / s.engine.total * 100)}%` : "Getting ready…") : "llama.cpp, ready."),
+      ...(starter ? [dlStep(starter, "starter", ++n, "Starter model")] : []), ...(su.pick ? [dlStep(pick, "model", ++n, starter ? "Your model" : "Model")] : []),
+      step(su.phase === "done" ? "done" : su.phase === "switch" ? "now" : "wait", ++n, su.phase === "done" ? `${esc(pick.name)} is running` : "Start it up", su.phase === "switch" ? "Loading into memory…" : "")].join("");
+    const head = su.phase === "done" ? ["All set", "You're ready to play"] : su.phase === "stopped" ? ["Paused", "Setup stopped"] : run ? ["Ready", "You can play now"] : ["Setting up", "Getting things ready…"];
+    body = `<div><span class="stk">${head[0]}</span><h2 id="setupT">${head[1]}</h2>${run && su.phase !== "done" && su.phase !== "stopped" ? `<p class="small" style="margin:6px 0 0">${esc(run.name)} is running. ${su.pick && run.key !== su.pick ? `${esc(pick.name)} is still downloading and takes over by itself.` : ""}</p>` : ""}</div>
+      <ol class="steps">${steps}</ol>
+      ${su.phase === "stopped" ? `<p class="dn" role="alert" style="margin:0">${esc(su.error || "Something stopped the setup.")}</p>` : ""}
+      ${setupPhone()}
+      <div class="row">${su.phase === "stopped" ? `<button type="button" class="go" data-st="su:go" style="min-height:50px">Carry on</button>` : ""}<button type="button" class="${su.phase === "stopped" ? "ghost" : "go"}" data-st="su:play" ${run ? "" : "disabled"} style="flex:1 1 220px;min-height:50px;font-size:18px">${run ? "Start playing" : "Waiting for the first model…"}</button>${su.phase === "stopped" ? `<button type="button" class="ghost" data-st="su:close" style="min-height:50px">Close</button>` : ""}</div>
+      ${running ? `<p class="small" style="margin:0">You can close this window. Downloads carry on, and the bar at the bottom shows progress.</p>` : ""}`;
+  }
+  // Keep what the player is doing: don't rebuild under an open list.
+  if (document.activeElement?.id === "suModel") return;
+  el.innerHTML = aside + `<div class="setupb">${body}</div>`;
+}
+
+/* ---------- the Models page ---------- */
+function stationRow(m){
+  const admin = ST.level === "admin", d = m.download, busy = !!ST.status?.starting, best = ST.info?.recommend?.best === m.key && !m.installed, k = esc(m.key);
+  const acts = m.running ? `<span class="pill hot">● Running</span>${admin ? `<button type="button" class="ghost sm" data-st="stop">Stop</button>` : ""}`
     : m.starting ? `<button type="button" class="go sm" disabled>Starting…</button>`
-    : d && !d.error ? `<button type="button" class="go sm" disabled>${d.total ? `${stPct(d)}% of ${(d.total / 1e9).toFixed(1)} GB` : "Looking it up…"}</button><button type="button" class="ghost sm" data-st="pause:${esc(m.key)}">Pause</button>`
-    : m.installed ? `<button type="button" class="go sm" data-st="run:${esc(m.key)}" ${busy ? "disabled" : ""}>Start</button>${admin && m.source === "download" ? `<button type="button" class="ghost sm" data-st="remove:${esc(m.key)}">Remove</button>` : ""}`
-    : admin ? `<button type="button" class="go sm" data-st="install:${esc(m.key)}">${d?.error && d.done ? "Resume" : "Install"}${m.gb ? ` ${m.gb} GB` : ""}</button>${m.custom ? `<button type="button" class="ghost sm" data-st="remove:${esc(m.key)}">Forget</button>` : ""}` : `<span class="small">Not installed on ${esc(ST.name)}.</span>`;
-  return `<div class="mcard ${m.running ? "on" : ""}"><div class="row" style="gap:6px"><span class="tag tabletop">${esc(ST.tiers[m.tier]?.name || m.tier)}</span>${m.installed && m.source === "download" ? '<span class="tag" style="background:#0005;color:var(--lime)">Installed</span>' : ""}${m.source === "server" ? '<span class="tag">Your server</span>' : ""}</div>
-    <h3>${esc(m.name)}</h3><div class="small">${esc(m.by)}${m.gb ? ` · ${m.gb} GB on disk` : ""}</div><p class="small">${esc(m.note)}</p>${d && !d.error && d.total ? `<div class="bar" style="display:block"><i style="width:${stPct(d)}%"></i></div>` : ""}${d?.error ? `<p class="small dn" role="alert">${esc(d.error)}</p>` : ""}<div class="row">${btn}</div></div>`;
+    : d && !d.error ? `<button type="button" class="ghost sm" data-st="pause:${k}">Pause</button>`
+    : m.installed ? `<button type="button" class="go sm" data-st="run:${k}" ${busy ? "disabled" : ""}>Start</button>${admin && m.source === "download" ? `<button type="button" class="ghost sm" data-st="remove:${k}">Remove</button>` : ""}`
+    : admin ? `<button type="button" class="${best ? "go" : "ghost"} sm" data-st="install:${k}">${d?.error && d.done ? "Resume" : "Install"}${m.gb ? ` · ${m.gb} GB` : ""}</button>${m.custom ? `<button type="button" class="ghost sm" data-st="remove:${k}">Forget</button>` : ""}` : "";
+  return `<div class="srow ${m.running ? "on" : ""}">${tierPill(m.tier)}<div class="mi"><b>${esc(m.name)}</b>${best ? '<span class="rec">Best for this computer</span>' : ""}${m.source === "server" ? '<span class="tag" style="margin-left:8px">Your server</span>' : ""}
+    <div class="small">${esc(m.by)}${m.gb ? ` · ${m.gb} GB` : ""}${m.note ? " · " + esc(m.note) : ""}</div>${d && !d.error ? dlBar(d) : ""}${d?.error ? `<div class="small dn" role="alert" style="margin-top:6px">${esc(d.error)}</div>` : ""}</div><div class="acts">${acts}</div></div>`;
 }
 function stationPanel(){
   if (MOCK) return "";
-  if (!ST.on) return `<div class="panel" style="margin-bottom:18px"><h4>Desktop app</h4><p class="small" style="margin:0 0 10px">The Cartridge Zone desktop app keeps models on your computer's disk, runs them outside the browser (so larger ones fit), and lets your phone play through this computer. If it's running here, connect to it. Your browser may ask for permission to reach this computer.</p><button type="button" class="ghost sm" data-st="connect">Connect to the desktop app</button></div>`;
-  if (ST.level === "none") return `<div class="panel" style="margin-bottom:18px"><h4>Desktop app</h4><p style="margin:0 0 10px">${esc(ST.name)} is there, but this device isn't paired with it yet.</p><div class="row"><button type="button" class="go sm" data-st="pair">Pair this device</button><button type="button" class="ghost sm" data-st="forget">Forget it</button></div></div>`;
-  const admin = ST.level === "admin", s = ST.status || {}, run = s.running, pr = ST.pair && ST.pair.expires > Date.now() ? ST.pair : null;
-  const list = [...ST.models].sort((a, b) => ST.order.indexOf(a.tier) - ST.order.indexOf(b.tier));
-  const shown = admin ? list : list.filter(m => m.installed);
-  return `<div class="panel" style="margin-bottom:18px;border-color:var(--lime)"><h4>${admin ? "This computer" : esc(ST.name)} · desktop app</h4>
-    <p style="margin:0 0 6px">${run ? `<b>${esc(run.name)}</b> is running${admin ? " here, outside the browser" : ` on ${esc(ST.name)}`}.` : s.starting ? "A model is starting…" : "No model is running yet."}${s.waiting > 1 ? ` ${s.waiting} requests are waiting their turn.` : ""}${s.mock ? " <b>Demo backend:</b> replies are scripted." : ""}</p>
-    ${s.error && !run ? `<p class="small dn" role="alert" style="margin:0 0 6px">${esc(s.error)}</p>` : ""}${ST.note ? `<p class="small dn" role="alert" style="margin:0 0 6px">${esc(ST.note)}</p>` : ""}
-    <p class="small" style="margin:0 0 12px">${admin ? "Models here are files on this computer's disk, run by llama.cpp. They are shared by this window, any browser on this computer, and devices you pair." : "Games you play on this device are voiced by that computer's model. Nothing is downloaded here."}</p>
-    <div class="mcards">${shown.map(stationCard).join("") || `<p class="small">Nothing is installed on ${esc(ST.name)} yet.</p>`}</div>
-    ${admin ? `<details style="margin-top:14px"><summary class="small">Add a model, or use Ollama / LM Studio</summary>
+  if (!ST.on) return `<div class="sthero" style="margin-bottom:18px"><div class="swho"><div class="stk">Desktop app</div><div class="stn">Bigger models. Your phone as a second screen.</div><div class="small">The Cartridge Zone app keeps models on your computer's disk, runs them outside the browser so larger ones fit, and lets your phone play through it. One install, one press to set up.</div></div><div class="row"><a class="pill" href="${APP_RELEASES}" target="_blank" rel="noopener"><b>Get the app</b></a><button type="button" class="ghost sm" data-st="connect">It's already running: connect</button></div></div>`;
+  if (ST.level === "none") return `<div class="sthero" style="margin-bottom:18px"><span class="pulse"></span><div class="swho"><div class="stk">Not paired</div><div class="stn">${esc(ST.name)}</div><div class="small">This device hasn't been paired with that computer yet.</div></div><div class="row"><button type="button" class="go sm" data-st="pair">Pair this device</button>${stSame() ? "" : `<button type="button" class="ghost sm" data-st="forget">Forget it</button>`}</div></div>`;
+  const admin = ST.level === "admin", s = ST.status || {}, run = s.running, a = ST.app || {}, u = a.update || {}, pr = ST.pair && ST.pair.expires > Date.now() ? ST.pair : null;
+  const list = [...ST.models].sort((x, y) => ST.order.indexOf(x.tier) - ST.order.indexOf(y.tier)), mine = list.filter(m => m.installed || m.download), rest = admin ? list.filter(m => !m.installed && !m.download) : [];
+  const have = list.some(m => m.installed), idle = a.idleMin ? ` It frees its memory after ${a.idleMin >= 60 ? a.idleMin / 60 + " h" : a.idleMin + " minutes"} without a game.` : "";
+  const hero = `<div class="sthero ${run ? "on" : ""}"><span class="pulse"></span><div class="swho"><div class="stk">${run ? "Now running" : s.starting ? "Starting" : admin ? "This computer" : esc(ST.name)}</div>
+      <div class="stn">${run ? esc(run.name) : s.starting ? "Loading into memory…" : have ? "Asleep" : "No model yet"}</div>
+      <div class="small">${run ? (admin ? `On this computer, outside the browser. Shared by this window, any browser here, and paired phones.${run.kind === "llama" ? idle : ""}` : `On ${esc(ST.name)}. Nothing is downloaded to this device.`) : have ? "It wakes by itself when a game asks for a line." : admin ? "One press picks the right model for this computer, downloads it and starts it." : `Finish setting up on ${esc(ST.name)} first.`}${s.waiting > 1 ? ` ${s.waiting} requests are waiting their turn.` : ""}${s.mock ? " <b>Demo backend:</b> replies are scripted." : ""}</div>
+      ${s.error && !run ? `<div class="small dn" role="alert" style="margin-top:6px">${esc(s.error)}</div>` : ""}${ST.note ? `<div class="small dn" role="alert" style="margin-top:6px">${esc(ST.note)}</div>` : ""}</div>
+    <div class="row">${run && admin ? `<button type="button" class="ghost sm" data-st="stop">Stop</button>` : ""}${!have && admin ? `<button type="button" class="go" data-st="setup">Set up this computer</button>` : ""}</div></div>`;
+  const hw = admin && ST.info ? `<p class="small" style="margin:10px 2px 0">This computer: <b style="color:var(--ink)">${esc(ST.info.hardware.summary)}</b>. ${esc(ST.info.recommend.why)}</p>` : "";
+  const upText = !a.shell ? "Running without the app window." : !a.packaged ? "Running from source, so updates come from git." : u.state === "ready" ? `Version ${esc(u.version)} is downloaded and installs when you restart.` : u.state === "downloading" ? `Downloading version ${esc(u.version)}… ${u.percent}%` : u.state === "checking" ? "Checking for a newer version…" : u.state === "manual" ? `Version ${esc(u.version)} is out, but this copy can't replace itself. <a href="${esc(a.releases || APP_RELEASES)}" target="_blank" rel="noopener">Download it here.</a>` : u.state === "error" ? "Couldn't check for updates just now." : u.state === "current" ? "You have the latest version." : "";
+  const tog = (key, on, can = true) => `<button type="button" class="sw ${on && can ? "on" : ""}" role="switch" aria-checked="${!!(on && can)}" data-st="app:${key}:${on ? "off" : "on"}" ${can ? "" : "disabled"}></button>`;
+  const app = !admin ? "" : `<div class="sech">App</div><div class="srows">
+      <div class="setrow"><div><b>Cartridge Zone ${esc(a.version || "")}</b><div class="small">Model engine: llama.cpp ${esc(a.engine || "")}. ${upText}</div></div>${u.state === "ready" ? `<button type="button" class="go sm" data-st="app:install">Restart to update</button>` : a.packaged ? `<button type="button" class="ghost sm" data-st="app:check">Check for updates</button>` : ""}</div>
+      ${a.shell ? `<div class="setrow"><div><b>Keep the app up to date</b><div class="small">New versions download in the background and install when you quit.</div></div>${tog("updates", a.updates)}</div>
+      <div class="setrow"><div><b>Start when I log in</b><div class="small">${a.canAutostart ? "The app waits in the tray, so your phone can play without you touching this computer." : "Available in the installed app."}</div></div>${tog("autostart", a.autostart, a.canAutostart)}</div>` : ""}
+      <div class="setrow"><div><b>Free the model's memory when idle</b><div class="small">The next game wakes it again in a few seconds.</div></div><select data-stsel="idle" aria-label="Free memory after">${[[10, "After 10 minutes"], [20, "After 20 minutes"], [60, "After an hour"], [0, "Never"]].map(([v, t]) => `<option value="${v}" ${a.idleMin === v ? "selected" : ""}>${t}</option>`).join("")}</select></div>
+      <div class="setrow"><div><b>Carts on this computer</b><div class="small">${(n => `${n} ${n === 1 ? "cart" : "carts"}`)(ST.library.filter(x => x.kind === "cart").length)} in the library. Paired phones see them too.</div></div><button type="button" class="ghost sm" data-st="sync">Save my carts here</button></div></div>`;
+  const phone = !admin ? "" : `<div class="sech">Play on your phone <span>Same Wi-Fi. Your phone shows the game; this computer does the thinking.</span></div>
+    <div class="phonec">${pr?.qr ? `<div class="qr">${pr.qr}</div>` : `<div class="qr off">${s.lan?.on ? "Press Add a phone for a code to scan" : "Phone play is off"}</div>`}
+      <div style="flex:1 1 280px;display:grid;gap:10px">
+        ${pr?.qr ? `<ol><li>Point your phone's camera at the code.</li><li>Open the link it shows.</li><li>That's it. The phone is paired and ready to play.</li></ol><p class="small" style="margin:0">No camera? Open <span class="addr">${esc(pr.urls[0])}</span> and enter <span class="pcode">${esc(pr.code)}</span><br>The code works once and expires in five minutes.</p>`
+          : pr ? `<p class="dn" style="margin:0">This computer isn't on a network a phone can reach. Connect it to Wi-Fi and try again.</p>`
+          : `<p style="margin:0">Scan one code and your phone becomes a second screen for every game here. No app to install on it.</p>`}
+        <div class="row"><button type="button" class="go sm" data-st="paircode">${pr ? "New code" : "Add a phone"}</button>${s.lan?.on ? `<button type="button" class="ghost sm" data-st="lan:off">Turn phone play off</button>` : ""}</div>
+        <p class="small" style="margin:0">${s.lan?.on ? "Phone play is on. " : ""}On your home network this is plain http: fine at home, not for a café's Wi-Fi.</p>
+      </div></div>
+    ${ST.devices.length ? `<div class="srows" style="margin-top:10px">${ST.devices.map(d => `<div class="setrow"><div><b>${esc(d.name)}</b><div class="small">Paired ${new Date(d.at).toLocaleDateString()} · last seen ${new Date(d.last).toLocaleString()}</div></div><button type="button" class="ghost sm" data-st="unpair:${esc(d.id)}">Remove</button></div>`).join("")}</div>` : ""}`;
+  return `<div style="margin-bottom:8px">${hero}${hw}
+    ${mine.length ? `<div class="sech">${admin ? "Installed" : "Models on " + esc(ST.name)}</div><div class="srows">${mine.map(stationRow).join("")}</div>` : ""}
+    ${rest.length ? `<div class="sech">Available <span>Downloads resume if they're interrupted, and every file is checked.</span></div><div class="srows">${rest.map(stationRow).join("")}</div>` : ""}
+    ${admin ? `<details data-keep="add" ${ST.open.has("add") ? "open" : ""} style="margin-top:12px"><summary class="small">Add another model, or use Ollama / LM Studio</summary>
       <form class="row" data-stform="add" style="margin-top:10px"><input name="repo" placeholder="Hugging Face GGUF repo, e.g. bartowski/Llama-3.2-1B-Instruct-GGUF" aria-label="Hugging Face repo" style="flex:1 1 280px"><button type="submit" class="ghost sm">Add to the list</button></form>
       <form class="row" data-stform="server" style="margin-top:10px"><input name="url" value="${esc(s.server || "")}" placeholder="http://localhost:11434/v1" aria-label="Address of a model server you already run" style="flex:1 1 280px"><button type="submit" class="ghost sm">${s.server ? "Update" : "Use this server's models"}</button></form>
-      <p class="small" style="margin:8px 0 0">Models from a server you already run show up above and can be shared with your phone the same way.</p></details>
-    <div class="shelfh" style="margin-top:20px"><h2 style="font-size:22px">Play on your phone</h2><span class="small">Same Wi-Fi. Your phone shows the game; this computer does the thinking.</span></div>
-    <div class="row" style="align-items:center"><button type="button" class="${s.lan?.on ? "ok" : "go"} sm" data-st="lan:${s.lan?.on ? "off" : "on"}">${s.lan?.on ? "Phone play is on" : "Turn on phone play"}</button>${s.lan?.on ? `<button type="button" class="go sm" data-st="paircode">Pair a device</button>` : ""}<span class="small">${s.lan?.on ? "Press again to turn it off." : "Off: only this computer can reach the app."}</span></div>
-    ${s.lan?.on ? `<p style="margin:10px 0 0">On your phone, open <b>${(s.lan.urls || []).map(esc).join("</b> or <b>") || "this computer's address"}</b>${pr ? ` and enter <b style="font:700 26px ui-monospace,Menlo,monospace;letter-spacing:.15em;color:var(--lime)">${esc(pr.code)}</b>` : ""}.</p>${pr ? `<p class="small" style="margin:4px 0 0">The code works once and expires in five minutes.</p>` : ""}<p class="small" style="margin:6px 0 0">On your home network this is plain http: fine at home, not for a café's Wi-Fi.</p>` : ""}
-    ${ST.devices.length ? `<div style="margin-top:10px">${ST.devices.map(d => `<div class="brow"><span><b>${esc(d.name)}</b> <span class="small">· paired ${new Date(d.at).toLocaleDateString()} · last seen ${new Date(d.last).toLocaleString()}</span></span><button type="button" class="ghost sm" data-st="unpair:${esc(d.id)}">Remove</button></div>`).join("")}</div>` : ""}` : ""}
-    <div class="row" style="margin-top:16px;align-items:center"><button type="button" class="ghost sm" data-st="sync">${admin ? "Keep my carts on this computer" : "Get carts from " + esc(ST.name)}</button><span class="small">${(n => `${n} ${n === 1 ? "cart" : "carts"}`)(ST.library.filter(x => x.kind === "cart").length)} in the computer's library.${admin ? "" : ` <a href="#" data-st="forget">Unpair this device</a>`}</span></div></div>`;
+      <p class="small" style="margin:8px 0 0">Models from a server you already run show up above and can be shared with your phone the same way.</p></details>` : ""}
+    ${phone}${app}
+    ${admin ? "" : `<div class="row" style="margin-top:16px"><button type="button" class="ghost sm" data-st="sync">Get carts from ${esc(ST.name)}</button><button type="button" class="ghost sm" data-st="forget">Unpair this device</button></div>`}</div>`;
 }
+
+/* ---------- the Developers page ---------- */
+const hl = code => esc(code).replace(/(&quot;[^\n]*?&quot;)/g, '<span class="s">$1</span>').replace(/(^|\n)(\s*)(\/\/[^\n]*|# [^\n]*)/g, '$1$2<span class="c">$3</span>');
+const codeBox = (title, code) => `<h4 class="hrow">${title}<button type="button" class="copy" data-copy>Copy</button></h4><pre class="code">${hl(code)}</pre>`;
+function renderDev(){
+  const el = $("#devBody"); if (!el) return;
+  const base = ST.on ? ST.base : STATION_DEFAULT, live = ST.on && ST.level !== "none", run = ST.status?.running;
+  el.innerHTML = `<div class="devhero"><span class="kick">For developers</span><h1>Build a game for Cartridge Zone</h1>
+      <p class="lede">Your game asks for a line. The player's own computer writes it. No API key, no server, no bill, and it works the same in the app, in a browser tab and on a paired phone.</p>
+      <div class="row"><span class="livepill"><span class="dot ${live ? "y" : ""}"></span>${live ? `Live at <b class="addr">${esc(base)}</b>${run ? ` · ${esc(run.name)}` : " · the model wakes on the first request"}` : `The desktop app isn't connected here`}</span>${live ? "" : `<a class="pill" href="${APP_RELEASES}" target="_blank" rel="noopener"><b>Get the app</b></a>`}</div></div>
+    <div class="devgrid">
+      <div class="panel">${codeBox("1 · One call", `const r = await fetch("${base}/ask", {
+  method: "POST",
+  headers: {"Content-Type": "application/json"},
+  body: JSON.stringify({
+    system: "You are Mags, a grumpy shopkeeper.",
+    prompt: "Got any potions?"
+  })
+});
+const {text} = await r.json();`)}<p class="small" style="margin:10px 0 0">That's the whole integration. Add <code>schema</code> (a JSON schema) and the answer also comes back parsed, as <code>data</code>.</p></div>
+      <div class="panel">${codeBox("2 · Or one script tag", `<script src="${base}/sdk/cartridge.js"><\/script>
+<script type="module">
+  const line = await cartridge.chat([
+    {role: "user", content: "Got any potions?"}
+  ]);
+  const mood = await cartridge.classify(
+    "I love this shop!", ["happy", "angry", "bored"]);
+  cartridge.save({gold: 12});
+<\/script>`)}<p class="small" style="margin:10px 0 0">The same <code>cartridge.*</code> calls exist inside the portal, so a game written this way can be uploaded unchanged.</p></div>
+      <div class="panel">${codeBox("3 · Or any OpenAI client", `from openai import OpenAI
+
+client = OpenAI(base_url="${base}/v1", api_key="local")
+reply = client.chat.completions.create(
+    model="local",
+    messages=[{"role": "user", "content": "Got any potions?"}],
+)
+print(reply.choices[0].message.content)`)}<p class="small" style="margin:10px 0 0">Streaming, JSON schemas and <code>GET /v1/models</code> work the way you expect.</p></div>
+    </div>
+    <div class="sech">Try it <span>${live ? "This runs on the model on this computer, right now." : "Open this page in the desktop app to run it live."}</span></div>
+    <div class="panel"><form class="row" data-stform="try"><input name="prompt" value="Describe a cursed sword in one sentence." aria-label="Prompt" style="flex:1 1 320px" ${live ? "" : "disabled"}><button type="submit" class="go sm" ${live ? "" : "disabled"}>Send</button></form><pre class="code" id="tryOut" style="margin-top:10px;white-space:pre-wrap;min-height:74px">${hl(`POST ${base}/ask\n{"prompt": "…"}`)}</pre></div>
+    <div class="sech">What you can count on</div>
+    <div class="facts">
+      <div><b>Three routes, kept stable</b><span class="small"><code>POST /ask</code>, <code>POST /v1/chat/completions</code>, <code>GET /v1/models</code>. Nothing else to learn.</span></div>
+      <div><b>It starts itself</b><span class="small">The first request wakes the player's model. You never ask anyone to press Start.</span></div>
+      <div><b>One request at a time</b><span class="small">Requests queue in order, so two tabs or a phone and a desktop never fight over the GPU.</span></div>
+      <div><b>Structured answers</b><span class="small">Pass a JSON schema and the model is constrained to it. No parsing prose.</span></div>
+      <div><b>Tiers, not model names</b><span class="small">Players choose the model. <code>cartridge.info()</code> tells you what's running if you want to adapt.</span></div>
+      <div><b>Private by construction</b><span class="small">The app answers this computer, localhost pages and paired devices. Nothing is sent to a server of ours, because there isn't one.</span></div>
+    </div>
+    <div class="sech">Ship it</div>
+    <div class="facts">
+      <div><b>While you build</b><span class="small">Any page on <code>http://localhost</code> can call the app while it's open. No keys, no CORS setup.</span></div>
+      <div><b>When it's ready</b><span class="small"><a href="#upload">Upload it</a> as a single HTML file. It runs sandboxed in the portal, on desktop and on paired phones.</span></div>
+      <div><b>Not yet</b><span class="small">Games hosted on other websites can't reach a player's app. That needs a permission prompt we haven't built.</span></div>
+    </div>`;
+}
+
+/* ---------- actions ---------- */
 async function stationClick(t){
   const [act, arg] = (t.dataset.st || "").split(/:(.*)/s);
   try {
+    if (act === "su"){
+      if (arg === "change"){ SU.change = true; }
+      else if (arg === "lan" || arg === "updates" || arg === "autostart"){ SU[arg] = !SU[arg]; }
+      else if (arg === "close") return closeSetup(false);
+      else if (arg === "play") return closeSetup(true);
+      else if (arg === "skip"){ await stFetch("/cz/setup", {body:{skip:true}}); closeSetup(false); location.hash = "#console"; return stationRefresh(); }
+      else if (arg === "go"){ t.disabled = true; SU.err = ""; try { await stFetch("/cz/setup", {body:{model:SU.model || undefined, lan:SU.lan, updates:SU.updates, ...(SU.info?.app.canAutostart ? {autostart:SU.autostart} : {})}}); } catch (e) { SU.err = e.message; } await stationRefresh(); }
+      return renderSetup();
+    }
+    if (act === "setup") return openSetup();
     if (act === "connect") return stationConnect();
     if (act === "pair") return openPairDlg();
     if (act === "forget") return stationForget();
@@ -149,18 +358,36 @@ async function stationClick(t){
     else if (act === "stop") await stFetch("/cz/stop", {method:"POST"});
     else if (act === "run"){ t.disabled = true; t.textContent = "Starting…"; DB.rt = "local"; save(); await stFetch("/cz/run", {body:{key:arg}}); S.loaded = S.loaded === "local" ? null : S.loaded; await stationRefresh(); await loadRuntime("local"); }
     else if (act === "lan"){ await stFetch("/cz/lan", {body:{on:arg === "on"}}); ST.pair = null; }
-    else if (act === "paircode") ST.pair = await stFetch("/cz/pair/start", {method:"POST"});
+    else if (act === "paircode"){ ST.pair = await stFetch("/cz/pair/start", {body:{lan:true}}); }
     else if (act === "unpair") await stFetch("/cz/devices/" + encodeURIComponent(arg), {method:"DELETE"});
+    else if (act === "app"){ const [k, v] = arg.split(":"); ST.app = await stFetch("/cz/app", {body:k === "install" ? {install:true} : k === "check" ? {check:true} : {[k]:v === "on"}}); if (k === "install") toast("Restarting to update…"); if (k === "check") toast("Checking for updates…"); }
   } catch (e) { toast(e.message); }
   await stationRefresh(); renderConsole();
 }
-document.addEventListener("click", e => { const t = e.target.closest("[data-st]"); if (t){ e.preventDefault(); stationClick(t); } });
+document.addEventListener("click", e => {
+  const t = e.target.closest("[data-st]"); if (t){ e.preventDefault(); stationClick(t); return; }
+  const c = e.target.closest("[data-copy]");
+  if (c){ const text = c.closest(".panel").querySelector("pre").textContent; (navigator.clipboard?.writeText(text) || Promise.reject()).then(() => { c.textContent = "Copied"; setTimeout(() => { c.textContent = "Copy"; }, 1400); }).catch(() => toast("Select the text and copy it by hand")); }
+});
+document.addEventListener("change", async e => {
+  if (e.target.id === "suModel"){ SU.model = e.target.value; e.target.blur(); return renderSetup(); }
+  if (e.target.dataset?.stsel === "idle"){ try { ST.app = await stFetch("/cz/app", {body:{idleMin:+e.target.value}}); } catch (err) { toast(err.message); } e.target.blur(); renderConsole(); }
+});
 document.addEventListener("submit", async e => {
   const f = e.target.closest("[data-stform]"); if (!f) return; e.preventDefault();
+  if (f.dataset.stform === "try"){
+    const out = $("#tryOut"), t0 = performance.now(); out.textContent = "Thinking…";
+    try { const j = await stFetch("/ask", {body:{prompt:f.prompt.value, system:"Answer in one or two short sentences."}}); out.innerHTML = hl(JSON.stringify(j, null, 2)) + `\n<span class="c">// ${Math.round(performance.now() - t0)} ms, on this computer</span>`; stationRefresh(); }
+    catch (err) { out.textContent = err.message; }
+    return;
+  }
   try {
-    if (f.dataset.stform === "add"){ const repo = f.repo.value.trim(); if (!repo) return; await stFetch("/cz/models/add", {body:{repo}}); toast("Added. Press Install on its card."); }
+    if (f.dataset.stform === "add"){ const repo = f.repo.value.trim(); if (!repo) return; await stFetch("/cz/models/add", {body:{repo}}); toast("Added. Press Install on its row."); }
     else { const j = await stFetch("/cz/server", {body:{url:f.url.value.trim()}}); toast(j.models?.length ? `Found ${j.models.length} models on that server` : "Server removed"); }
   } catch (err) { toast(err.message); }
-  await stationRefresh(); renderConsole();
+  document.activeElement?.blur?.(); await stationRefresh(); renderConsole();
 });
+document.addEventListener("toggle", e => { const k = e.target.dataset?.keep; if (k) ST.open[e.target.open ? "add" : "delete"](k); }, true);
+document.addEventListener("pointerdown", () => { ST.down = true; }, true);
+for (const ev of ["pointerup", "pointercancel"]) document.addEventListener(ev, () => { setTimeout(() => { ST.down = false; }, 60); }, true);
 window.addEventListener("hashchange", () => { if (ST.on && location.hash === "#console") stationRefresh().then(renderConsole); });

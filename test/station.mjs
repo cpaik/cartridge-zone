@@ -8,7 +8,12 @@ import path from "node:path";
 import crypto from "node:crypto";
 import {fileURLToPath} from "node:url";
 import {createStation, normalize, chooseFiles, lanAddresses} from "../desktop/station.mjs";
-import {CATALOG, TIER_ORDER, tierForName} from "../desktop/catalog.mjs";
+import {CATALOG, CATALOG_VERSION, TIER_ORDER, tierForName, cleanCatalog} from "../desktop/catalog.mjs";
+import {ENGINE, fetchEngine, findEngine, unzip, vendorName} from "../desktop/engine.mjs";
+import {parseDevices, describeHardware, recommend} from "../desktop/hardware.mjs";
+import {qrMatrix, qrSvg} from "../desktop/qr.mjs";
+import zlib from "node:zlib";
+import {execFileSync} from "node:child_process";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 let passed = 0; const tests = [];
@@ -20,13 +25,16 @@ const until = async (fn, ms = 8000) => { const end = Date.now() + ms; for (;;){ 
 const WEIGHTS = crypto.randomBytes(300000), SHA = crypto.createHash("sha256").update(WEIGHTS).digest("hex");
 const hfLog = [];
 let cutAfter = 0;   // when set, the next download is cut off after this many bytes
-const hfServer = http.createServer((req, res) => {
+let holdBig = null;  // when set, the Big download waits for this promise
+const hfServer = http.createServer(async (req, res) => {
   hfLog.push(`${req.method} ${req.url}${req.headers.range ? " " + req.headers.range : ""}`);
   if (req.url.startsWith("/api/models/test/Tiny-GGUF/tree/main")) return res.end(JSON.stringify([
     {type: "file", path: "README.md", size: 10}, {type: "file", path: "tiny-Q8_0.gguf", size: 999, lfs: {oid: "0", size: 999}},
     {type: "file", path: "tiny-Q4_K_M.gguf", size: 130, lfs: {oid: SHA, size: WEIGHTS.length}}, {type: "file", path: "mmproj-tiny-Q4_K_M.gguf", size: 5}]));
+  if (req.url.startsWith("/api/models/test/Big-GGUF/tree/main")) return res.end(JSON.stringify([{type: "file", path: "big-Q4_K_M.gguf", size: 1, lfs: {oid: SHA, size: WEIGHTS.length}}]));
   if (req.url.startsWith("/api/models/test/Bad-GGUF/tree/main")) return res.end(JSON.stringify([{type: "file", path: "bad-Q4_K_M.gguf", size: 1, lfs: {oid: "f".repeat(64), size: WEIGHTS.length}}]));
-  if (/^\/test\/(Tiny|Bad)-GGUF\/resolve\/main\/(tiny|bad)-Q4_K_M\.gguf$/.test(req.url)){
+  if (/^\/test\/(Tiny|Bad|Big)-GGUF\/resolve\/main\/(tiny|bad|big)-Q4_K_M\.gguf$/.test(req.url)){
+    if (holdBig && req.url.includes("/Big-")) await holdBig;
     const from = +(/bytes=(\d+)-/.exec(req.headers.range || "")?.[1] || 0), data = WEIGHTS.subarray(from);
     res.writeHead(from ? 206 : 200, {"content-length": data.length});
     if (cutAfter){ const n = cutAfter; cutAfter = 0; res.write(data.subarray(0, n)); return setTimeout(() => res.destroy(), 30); }
@@ -252,11 +260,209 @@ test("removing a model stops it and deletes its files; settings survive a restar
   if (process.platform !== "win32") assert.equal(fs.statSync(path.join(home, "station.json")).mode & 0o077, 0, "settings are readable by the owner only");
 });
 
+
+/* ---------- the pieces behind "install once, press one button" ---------- */
+const sha256 = b => crypto.createHash("sha256").update(b).digest("hex");
+/* a small zip writer, to hand the app's own zip reader something to read */
+function zip(entries){
+  const locals = [], central = []; let off = 0;
+  for (const e of entries){
+    const name = Buffer.from(e.name), raw = Buffer.from(e.data || ""), body = e.deflate ? zlib.deflateRawSync(raw) : raw, method = e.deflate ? 8 : 0;
+    const lh = Buffer.alloc(30); lh.writeUInt32LE(0x04034b50, 0); lh.writeUInt16LE(20, 4); lh.writeUInt16LE(method, 8); lh.writeUInt32LE(body.length, 18); lh.writeUInt32LE(raw.length, 22); lh.writeUInt16LE(name.length, 26);
+    const ch = Buffer.alloc(46); ch.writeUInt32LE(0x02014b50, 0); ch.writeUInt16LE(0x031e, 4); ch.writeUInt16LE(20, 6); ch.writeUInt16LE(method, 10); ch.writeUInt32LE(body.length, 20); ch.writeUInt32LE(raw.length, 24); ch.writeUInt16LE(name.length, 28);
+    ch.writeUInt32LE(((e.mode || 0o644) << 16) >>> 0, 38); ch.writeUInt32LE(off, 42);
+    locals.push(lh, name, body); central.push(ch, name); off += 30 + name.length + body.length;
+  }
+  const cd = Buffer.concat(central), end = Buffer.alloc(22); end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(entries.length, 8); end.writeUInt16LE(entries.length, 10); end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(off, 16);
+  return Buffer.concat([...locals, cd, end]);
+}
+/* a fake llama.cpp release: the same shape as a real one (one folder in the tar, loose files in the zip, extras the app doesn't need) */
+const relDir = path.join(home, "release"), HOST = `${process.platform}-${process.arch}`, viaFetch = process.platform !== "win32";
+await fsp.mkdir(path.join(relDir, "llama-t1"), {recursive: true});
+for (const [n, d, mode] of [["llama-server", `#!/bin/sh\nexec "${process.execPath}" "${wrapper}" "$@"\n`, 0o755], ["libfake.so", "lib"], ["libmtmd-impl.so", "x"], ["llama-cli", "x", 0o755], ["LICENSE", "MIT"]]) await fsp.writeFile(path.join(relDir, "llama-t1", n), d, {mode: mode || 0o644});
+execFileSync("tar", ["-czf", "engine.tar.gz", "llama-t1"], {cwd: relDir});
+const TAR = fs.readFileSync(path.join(relDir, "engine.tar.gz"));
+const EXE = Buffer.from("MZ pretend program ".repeat(400));
+const ZIP = zip([{name: "llama-server.exe", data: EXE, deflate: true}, {name: "ggml-vulkan.dll", data: "dll"}, {name: "llama-cli.exe", data: "x", deflate: true}, {name: "LICENSE", data: "MIT"}]);
+const PIN = {tag: "t1", builds: {...(viaFetch ? {[HOST]: {file: "engine.tar.gz", sha256: sha256(TAR)}} : {}), "win32-x64": {file: "engine.zip", sha256: sha256(ZIP)}, "linux-riscv64": {file: "nope.tar.gz", sha256: "0".repeat(64)}}};
+const NEWER = {version: CATALOG_VERSION + 98, models: [
+  {key: "wee", tier: "pocket", name: "Wee", by: "test", repo: "test/Tiny-GGUF", gb: 0.1, think: true, args: ["--boom"], request: {temperature: 9}},
+  {key: "big", tier: "desk", name: "Big", by: "test", repo: "test/Big-GGUF", gb: 0.5}]};
+let engineBad = false;
+const relServer = http.createServer((req, res) => {
+  if (req.url === "/catalog.json") return res.end(JSON.stringify(NEWER));
+  if (req.url === "/old.json") return res.end(JSON.stringify({...NEWER, version: CATALOG_VERSION}));
+  const f = req.url === "/t1/engine.tar.gz" ? TAR : req.url === "/t1/engine.zip" ? ZIP : null;
+  if (!f){ res.writeHead(404); return res.end(); }
+  const d = Buffer.from(f); if (engineBad) d[d.length >> 1] ^= 1;
+  res.writeHead(200, {"content-length": d.length}); res.end(d);
+});
+await new Promise(r => relServer.listen(0, "127.0.0.1", r));
+const rel = `http://127.0.0.1:${relServer.address().port}`;
+const client = S => async (p, o = {}) => (await fetch(S.url + p, {method: o.method || (o.body ? "POST" : "GET"), headers: {...(o.body ? {"content-type": "application/json"} : {}), ...o.headers}, body: o.body ? JSON.stringify(o.body) : undefined})).json();
+const RIG = {platform: "win32", arch: "x64", ramGb: 32, cpu: "Ryzen 7", cores: 8, asked: true, gpus: [{id: "Vulkan0", name: "NVIDIA GeForce RTX 4070", mb: 12282, freeMb: 11000}]};
+
+test("pure: the QR code for a pairing link", () => {
+  const link = "http://192.168.1.20:7717/#pair=AbCdEfGhIjKlMnOpQrStUv", m = qrMatrix(link), n = m.length;
+  assert.equal(n, 33); assert.ok(m.every(r => r.length === n));
+  for (const [y, x] of [[0, 0], [0, n - 7], [n - 7, 0]]){   // the three corner squares a camera looks for
+    for (let i = 0; i < 7; i++) assert.ok(m[y][x + i] && m[y + 6][x + i] && m[y + i][x] && m[y + i][x + 6]);
+    for (let i = 1; i < 6; i++) assert.ok(!m[y + 1][x + i] && !m[y + 5][x + i] && !m[y + i][x + 1] && !m[y + i][x + 5]);
+    for (let i = 2; i < 5; i++) assert.ok(m[y + i][x + 2] && m[y + i][x + 3] && m[y + i][x + 4]);
+  }
+  for (let i = 8; i < n - 8; i++){ assert.equal(m[6][i], i % 2 === 0); assert.equal(m[i][6], i % 2 === 0); }
+  // this exact pattern was read back to the link by an independent QR decoder (jsQR) when it was written
+  assert.equal(sha256(m.map(r => r.map(c => c ? 1 : 0).join("")).join("\n")), "7123b482e8fa78f7d0197ac34e819f756333bf4efd06308d54f1491ac2aa3874");
+  assert.equal(qrMatrix("a").length, 21); assert.throws(() => qrMatrix("x".repeat(300)), /Too long/);
+  assert.match(qrSvg(link), /^<svg [^>]*viewBox="0 0 41 41"/);
+});
+test("pure: reading the engine's device list, and choosing a model for a computer", () => {
+  const out = "load_backend: loaded Vulkan backend\nAvailable devices:\n  Vulkan0: NVIDIA GeForce RTX 4070 (12282 MiB, 11000 MiB free)\n  Vulkan1: Intel(R) UHD Graphics 770 (16000 MiB, 15000 MiB free)\n";
+  const both = parseDevices(out);
+  assert.deepEqual(both, [{id: "Vulkan0", name: "NVIDIA GeForce RTX 4070", mb: 12282, freeMb: 11000}, {id: "Vulkan1", name: "Intel(R) UHD Graphics 770", mb: 16000, freeMb: 15000}]);
+  assert.deepEqual(parseDevices("Available devices:\n"), []);
+  const pc = (gpus, ramGb) => ({platform: "win32", arch: "x64", ramGb, cpu: "Ryzen 7", cores: 8, gpus}), mac = ramGb => ({platform: "darwin", arch: "arm64", ramGb, cpu: "Apple M3", cores: 8, gpus: []});
+  const rec = hw => recommend(hw, CATALOG, TIER_ORDER), tier = k => CATALOG.find(m => m.key === k).tier, pocket = CATALOG.find(m => m.tier === "pocket").key;
+  const gaming = rec(pc(both, 32));
+  assert.equal(gaming.starter, pocket); assert.equal(tier(gaming.best), "tower"); assert.equal(gaming.studio, ""); assert.match(gaming.why, /graphics card/);
+  const laptop = rec(pc([both[1]], 16)); assert.equal(tier(laptop.best), "desk", "built-in graphics don't count as a graphics card, whatever memory they report"); assert.match(laptop.why, /built into/);
+  const old = rec(pc([], 4)); assert.equal(old.best, pocket); assert.match(old.why, /No separate/);
+  assert.equal(tier(rec(mac(8)).best), "desk"); assert.equal(tier(rec(mac(16)).best), "tower");
+  const big = rec(pc([{id: "Vulkan0", name: "NVIDIA GeForce RTX 5090", mb: 32607, freeMb: 31000}], 64));
+  assert.equal(tier(big.best), "tower", "a studio model is never fetched unasked"); assert.equal(tier(big.studio), "studio");
+  assert.equal(describeHardware(pc(both, 32)), "NVIDIA GeForce RTX 4070 · 12 GB graphics memory · 32 GB memory");
+  assert.equal(describeHardware(mac(16)), "Apple M3 · 16 GB memory");
+});
+test("pure: a published model list can name models and nothing else", () => {
+  const c = cleanCatalog({version: 7, models: [
+    {key: "ok", tier: "desk", name: "<b>Fine</b>", by: "x", repo: "a/b-GGUF", gb: 2, think: true, ctx: 4096, pick: "Q5_K_M", args: ["--rpc", "evil"], request: {x: 1}, custom: true, path: "/etc/passwd"},
+    {key: "ok", tier: "desk", repo: "a/dup"}, {key: "Bad Key", tier: "desk", repo: "a/b"}, {key: "t", tier: "mega", repo: "a/b"}, {key: "u", tier: "desk", repo: "https://evil.example/x"}, null, "x"]});
+  assert.deepEqual(c, {version: 7, models: [{key: "ok", tier: "desk", name: "bFine/b", by: "x", repo: "a/b-GGUF", gb: 2, note: "", think: true, ctx: 4096, pick: "Q5_K_M"}]});
+  for (const junk of [null, "x", {}, {models: []}, {models: [{}]}]) assert.equal(cleanCatalog(junk), null);
+  assert.ok(CATALOG_VERSION >= 1);
+  for (const [k, b] of Object.entries(ENGINE.builds)){ assert.match(b.sha256, /^[0-9a-f]{64}$/, k); assert.ok(b.file.includes(ENGINE.tag), k); }
+  assert.deepEqual([vendorName("darwin", "arm64"), vendorName("win32", "x64"), vendorName("linux", "x64")], ["mac-arm64", "win-x64", "linux-x64"]);
+});
+test("engine: the pinned build is downloaded, checked, unpacked and trimmed to what the app needs", async () => {
+  if (viaFetch){
+    const dest = path.join(home, "eng-a", "t1"), seen = [];
+    const e = await fetchEngine(dest, {base: rel, pin: PIN, onProgress: (d, t) => seen.push([d, t])});
+    assert.equal(e.bin, path.join(dest, "llama-server")); assert.deepEqual(fs.readdirSync(dest).sort(), ["LICENSE", "engine.json", "libfake.so", "llama-server"]);
+    assert.ok(fs.statSync(e.bin).mode & 0o100, "still a program"); assert.deepEqual(seen.at(-1), [TAR.length, TAR.length]);
+    assert.deepEqual(findEngine([path.join(home, "nowhere"), dest]), e);
+    assert.deepEqual(fs.readdirSync(path.join(home, "eng-a")), ["t1"], "no archive or scratch folder is left behind");
+  }
+  const win = path.join(home, "eng-w", "t1"), w = await fetchEngine(win, {platform: "win32", arch: "x64", base: rel, pin: PIN});
+  assert.equal(w.bin, path.join(win, "llama-server.exe")); assert.deepEqual(fs.readdirSync(win).sort(), ["LICENSE", "engine.json", "ggml-vulkan.dll", "llama-server.exe"]);
+  assert.ok(fs.readFileSync(w.bin).equals(EXE)); assert.equal(JSON.parse(fs.readFileSync(path.join(win, "engine.json"), "utf8")).tag, "t1");
+  engineBad = true;
+  await assert.rejects(fetchEngine(path.join(home, "eng-b", "t1"), {platform: "win32", arch: "x64", base: rel, pin: PIN}), /checksum/);
+  engineBad = false;
+  assert.deepEqual(fs.readdirSync(path.join(home, "eng-b")), [], "a download that fails its checksum is never unpacked");
+  await assert.rejects(fetchEngine(path.join(home, "eng-c", "t1"), {platform: "linux", arch: "riscv64", base: rel, pin: PIN}), /answered 404/);
+  await assert.rejects(fetchEngine(path.join(home, "eng-c", "t1"), {platform: "sunos", arch: "x64", base: rel, pin: PIN}), /no ready-made/);
+  const slip = path.join(home, "slip.zip"); await fsp.writeFile(slip, zip([{name: "../escaped.txt", data: "x"}]));
+  await assert.rejects(unzip(slip, path.join(home, "slip")), /outside its folder/); assert.ok(!fs.existsSync(path.join(home, "escaped.txt")));
+});
+test("the app's page: its own look from the first paint, and fonts from this computer", async () => {
+  const html = await (await fetch(base + "/")).text();
+  assert.match(html, /<body class="app">/); assert.ok(html.includes('href="/fonts/fonts.css"')); assert.ok(!/<link[^>]+fonts\.(googleapis|gstatic)\.com/.test(html), "no font is fetched from another server");
+  const css = await fetch(base + "/fonts/fonts.css"); assert.match(css.headers.get("content-type"), /text\/css/);
+  const urls = new Set([...(await css.text()).matchAll(/url\(([^)]+)\)/g)].map(m => m[1])); assert.ok(urls.size >= 8);
+  for (const u of urls){ const r = await fetch(base + u); assert.equal(r.status, 200, u); assert.equal(r.headers.get("content-type"), "font/woff2"); }
+  assert.equal((await fetch(base + "/fonts/..%2fstation.mjs")).status, 404);
+});
+test("pairing by QR: the link's one-time key pairs a phone with nothing typed, once", async () => {
+  const start = await call("/cz/pair/start", {method: "POST", body: {lan: true}}), key = station.state.pair.key, o = {origin: "https://cpaik.github.io"};
+  assert.ok(key.length >= 20);
+  if (start.json.link){   // needs a network interface
+    assert.equal(start.json.link, `${start.json.urls[0]}/#pair=${key}`); assert.match(start.json.qr, /^<svg /);
+    assert.equal((await call("/cz/status")).json.lan.on, true, "asking for a phone link switches phone play on");
+  }
+  const bad = await call("/cz/pair", {method: "POST", headers: o, body: {key: "x".repeat(22)}}); assert.equal(bad.status, 401); assert.match(bad.json.error.message, /expired/);
+  const ok = await call("/cz/pair", {method: "POST", headers: o, body: {key, name: "Pixel"}}); assert.equal(ok.status, 200);
+  assert.equal((await call("/cz/hello", {headers: {...o, authorization: "Bearer " + ok.json.token}})).json.level, "play");
+  assert.equal((await call("/cz/pair", {method: "POST", headers: o, body: {key}})).status, 410, "the same link doesn't pair a second device");
+  await call("/cz/lan", {method: "POST", body: {on: false}}); await call("/cz/devices/" + ok.json.device.id, {method: "DELETE"});
+});
+test("first run, demo mode: nothing installed, then one press sets everything up", async () => {
+  const sets = [];
+  const D = await createStation({home: path.join(home, "demo"), port: 0, mock: true, mockFresh: true, mockInstallMs: 1, hardware: RIG, app: {info: () => ({autostart: false, update: {state: "idle"}}), set: async o => { sets.push(o); }}}), c = client(D);
+  try {
+    const info = await c("/cz/setup"), starter = CATALOG.find(m => m.tier === "pocket").key, best = CATALOG.find(m => m.tier === "tower").key;
+    assert.equal(info.done, false); assert.equal(info.hardware.summary, "NVIDIA GeForce RTX 4070 · 12 GB graphics memory · 32 GB memory");
+    assert.deepEqual([info.recommend.starter, info.recommend.best], [starter, best]); assert.equal(info.app.shell, true); assert.equal(info.app.autostart, false);
+    assert.ok((await c("/cz/models")).models.every(m => !m.installed));
+    assert.equal((await c("/v1/chat/completions", {body: {messages: [{role: "user", content: "hi"}]}})).error.code, "no_model");
+    await c("/cz/setup", {body: {lan: false, autostart: true, updates: true}});
+    const s = await until(async () => { const x = await c("/cz/status"); return x.setup.phase === "done" ? x : null; });
+    assert.equal(s.setup.done, true); assert.equal(s.running.key, best); assert.equal(s.setup.starter, starter);
+    assert.deepEqual((await c("/cz/models")).models.filter(m => m.installed).map(m => m.key).sort(), [starter, best].sort());
+    assert.deepEqual(sets[0], {autostart: true, updates: true, install: false, check: false});
+    const a = await c("/cz/app", {body: {idleMin: 5, updates: false}}); assert.equal(a.idleMin, 5); assert.equal(a.updates, false); assert.equal(a.engine, ENGINE.tag);
+    assert.equal((await c("/cz/app", {body: {idleMin: 99999}})).idleMin, 5, "a setting out of range is ignored");
+    assert.equal((await c("/cz/app", {headers: {origin: "http://localhost:5173"}})).error.code, "admin_only", "a game can't read or change the app's settings");
+    assert.equal((await c("/cz/setup", {body: {skip: true}, headers: {origin: "http://localhost:5173"}})).error.code, "admin_only");
+  } finally { await D.close(); }
+});
+test("first run can be skipped, and an older published model list is ignored", async () => {
+  const h = path.join(home, "skip"), open = () => createStation({home: h, port: 0, mock: true, mockFresh: true, hardware: RIG, catalogUrl: rel + "/old.json"});
+  let K = await open();
+  try {
+    assert.equal(await K.refreshCatalog(), false); assert.equal(K.state.remote, null);
+    const s = await client(K)("/cz/setup", {body: {skip: true}}); assert.equal(s.setup.done, true); assert.equal(s.running, null);
+    await K.close(); K = await open();
+    assert.equal((await client(K)("/cz/setup")).done, true, "and it stays skipped");
+  } finally { await K.close(); }
+});
+test("first run for real: the engine, a small model to play on, then the best one, from one press", async () => {
+  const h = path.join(home, "fresh"), sets = [];
+  const F = await createStation({home: h, hf, port: 0, startTimeout: 8000, idleCheckMs: 40, catalogUrl: rel + "/catalog.json", engineBase: rel, enginePin: PIN, ...(viaFetch ? {} : {llamaBin: bin}), app: {info: () => ({autostart: false}), set: async o => { sets.push(o); }}}), c = client(F);
+  const phase = p => until(async () => { const x = await c("/cz/status"); return p(x) ? x : null; });
+  try {
+    assert.equal(await F.refreshCatalog(), true);
+    assert.deepEqual((await c("/cz/models")).models.map(m => [m.key, m.installed]), [["wee", false], ["big", false]], "the newer list replaced the built-in one");
+    assert.ok(F.state.remote.every(m => !("args" in m) && !("request" in m)), "a published list can't pass options to the engine");
+    assert.ok(fs.existsSync(path.join(h, "catalog.json")), "kept for the next start");
+    const before = await c("/cz/setup"); assert.equal(before.done, false); assert.equal(before.recommend.starter, "wee");
+    if (viaFetch){
+      assert.equal(before.hardware.asked, false, "no engine yet, so nothing has been asked about the GPU");
+      engineBad = true; await c("/cz/setup", {body: {}});
+      const s = await phase(x => x.setup.phase === "stopped");
+      assert.match(s.setup.error, /checksum/); assert.equal(s.setup.done, false); assert.ok(!fs.existsSync(path.join(h, "engine", "t1")));
+      engineBad = false;
+    }
+    let release; holdBig = new Promise(r => { release = r; });
+    await c("/cz/setup", {body: {lan: false, autostart: true, updates: false}});   // pressing again carries on
+    const mid = await phase(x => x.setup.phase === "model" && x.running && x.downloads.big);
+    assert.equal(mid.running.key, "wee"); assert.equal(mid.setup.starter, "wee"); assert.equal(mid.setup.pick, "big"); assert.equal(mid.setup.done, false);
+    const r = await c("/v1/chat/completions", {body: {messages: [{role: "user", content: "hi"}]}});
+    assert.equal(r.echo.model, "wee", "playable while the bigger model is still coming down"); assert.deepEqual(r.echo.kwargs, {enable_thinking: false});
+    release(); holdBig = null;
+    const done = await phase(x => x.setup.phase === "done");
+    assert.equal(done.running.key, "big"); assert.equal(done.setup.done, true); assert.equal(done.engine, null); assert.deepEqual(done.downloads, {});
+    if (viaFetch) assert.deepEqual(fs.readdirSync(path.join(h, "engine", "t1")).sort(), ["LICENSE", "engine.json", "libfake.so", "llama-server"]);
+    const after = await c("/cz/setup");
+    assert.equal(after.hardware.asked, true); assert.equal(after.hardware.gpus[0].name, "Test GPU 9000", "the engine was asked which GPUs it can use");
+    assert.match(after.hardware.summary, /^Test GPU 9000 · 12 GB graphics memory · /); assert.equal(after.recommend.best, "big");
+    assert.deepEqual(sets.at(-1), {autostart: true, updates: false, install: false, check: false}); assert.equal(JSON.parse(fs.readFileSync(path.join(h, "station.json"), "utf8")).setup.model, "big");
+
+    // nobody has to press Start: the first request brings the model back
+    await c("/cz/stop", {method: "POST"}); assert.equal((await c("/cz/status")).running, null);
+    const again = await c("/ask", {body: {prompt: "Hello?"}}); assert.equal(again.text, "Spoken by the fake llama server."); assert.equal(again.model, "Big");
+    // and a model nobody is using is put away, then comes back the same way
+    F.cfg.idleMin = 0.0005;
+    const idle = await phase(x => !x.running && !x.starting); assert.equal(idle.idled, "Big"); assert.equal(idle.error, "");
+    F.cfg.idleMin = 20;
+    assert.equal((await c("/ask", {body: {prompt: "Still there?"}})).model, "Big"); assert.equal((await c("/cz/status")).idled, "");
+  } finally { holdBig = null; await F.close(); }
+});
+
 let failed = 0;
 for (const [name, fn] of tests){
   try { await fn(); passed++; console.log("ok  ", name); }
   catch (e) { failed++; console.log("FAIL", name, "\n    ", String(e?.stack || e).split("\n").slice(0, 6).join("\n     ")); }
 }
-await station.close(); hfServer.closeAllConnections(); hfServer.close(); await fsp.rm(home, {recursive: true, force: true});
+await station.close(); hfServer.closeAllConnections(); hfServer.close(); relServer.closeAllConnections(); relServer.close(); await fsp.rm(home, {recursive: true, force: true});
 console.log(failed ? `\n${failed} failed, ${passed} passed` : `\nall ${passed} passed`);
 process.exit(failed ? 1 : 0);

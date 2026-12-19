@@ -1,0 +1,137 @@
+name: Desktop app
+
+# Builds the installers: a .dmg for Mac, a setup .exe for Windows, an AppImage for Linux.
+#   pull request / manual run   builds them and attaches them to the run (Artifacts, at the bottom of the run's page)
+#   pushing a tag vX.Y.Z        also puts them on a draft GitHub release; publishing that release is what
+#                               installed copies of the app see as an update
+# Signing is optional and switched on by secrets (see README, "Releasing the desktop app").
+on:
+  pull_request:
+    paths:
+      - desktop/**
+      - sdk/**
+      - src/**
+      - games/**
+      - test/**
+      - dev.html
+      - index.html
+      - .github/workflows/desktop.yml
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      engine_check:
+        description: Also start the bundled llama.cpp engine on each system and ask it for its device list
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Station (model manager, pairing, first run) against fake servers
+        run: node test/station.mjs
+      - name: Page and engine tests
+        run: |
+          node test/unit.js
+          node test/platform.js
+
+  build:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest      # Apple silicon
+            flag: --mac
+          - os: windows-latest
+            flag: --win
+          - os: ubuntu-latest
+            flag: --linux
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: desktop
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: The tag must match the app's version
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          VERSION="v$(node -p "require('./package.json').version")"
+          if [ "$VERSION" != "$TAG" ]; then echo "::error::desktop/package.json says $VERSION but the tag is $TAG"; exit 1; fi
+      - run: npm ci
+      - name: Stage the site and the pinned llama.cpp build
+        run: |
+          npm run site
+          npm run engine
+      - name: Start the bundled engine and ask for its device list
+        if: inputs.engine_check
+        run: node scripts/check-engine.mjs
+      - name: Build the installer
+        env:
+          # Leave these secrets unset to build unsigned installers.
+          CSC_LINK: ${{ secrets.MAC_CERTIFICATE_P12_BASE64 }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          WIN_CSC_LINK: ${{ secrets.WINDOWS_CERTIFICATE_PFX_BASE64 }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          # an unset secret arrives as an empty string; drop those so the builder treats them as absent
+          for v in CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID WIN_CSC_LINK WIN_CSC_KEY_PASSWORD; do
+            if [ -z "${!v}" ]; then unset "$v"; fi
+          done
+          npx electron-builder ${{ matrix.flag }} --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cartridge-zone-${{ runner.os }}
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            desktop/dist/*.dmg
+            desktop/dist/*.exe
+            desktop/dist/*.AppImage
+            desktop/dist/*.zip
+            desktop/dist/*.blockmap
+            desktop/dist/latest*.yml
+
+  release:
+    # Tags only: gather the three builds onto one draft release. Nothing reaches players until someone publishes it.
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          ls -la dist
+          gh release create "$TAG" dist/* --repo "$REPO" --draft --title "Cartridge Zone $TAG" --generate-notes

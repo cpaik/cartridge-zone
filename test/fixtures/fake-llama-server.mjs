@@ -2,6 +2,7 @@
 /* Stands in for llama.cpp's llama-server in tests: same flags, same /health and /v1/chat/completions shape, scripted words. */
 import http from "node:http";
 const a = process.argv.slice(2), val = k => a[a.indexOf(k) + 1];
+if (a.includes("--list-devices")){ console.log("Available devices:\n  Vulkan0: Test GPU 9000 (12288 MiB, 11000 MiB free)"); process.exit(0); }
 if (String(val("-m")).includes("broken")){ console.error("error: failed to load model"); process.exit(3); }
 let ready = false; setTimeout(() => { ready = true; }, 150);
 http.createServer(async (req, res) => {
