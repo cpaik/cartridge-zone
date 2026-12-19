@@ -1,0 +1,548 @@
+#!/usr/bin/env node
+/* Cartridge Zone Station: the local half of the desktop app. No dependencies; Node 20 or newer.
+
+   It does five things on the player's own computer:
+     1. downloads and manages models (GGUF files from Hugging Face, resumable, checksummed);
+     2. runs one of them with llama.cpp's llama-server, or forwards to a server the player already runs (Ollama, LM Studio);
+     3. answers the OpenAI chat API on http://127.0.0.1:7717/v1, which is the whole interface a game needs;
+     4. serves the Cartridge Zone page, so the desktop window, a browser tab and a paired phone all play through this model;
+     5. keeps a library of carts and games on disk.
+
+   Who may do what:
+     admin  the page this station serves, opened on this computer. Installs, removes, pairs, changes settings.
+     play   a paired device (bearer token), or a page served from localhost on this computer (a developer's game).
+            Chat, model list, start an installed model, read the library.
+     none   everyone else. May say hello and offer a pairing code.
+   Nothing here talks to any server except Hugging Face, and only to download a model the player asked for. */
+import http from "node:http";
+import fs from "node:fs";
+import fsp from "node:fs/promises";
+import path from "node:path";
+import os from "node:os";
+import net from "node:net";
+import crypto from "node:crypto";
+import {once} from "node:events";
+import {spawn} from "node:child_process";
+import {fileURLToPath} from "node:url";
+import {CATALOG, TIERS, TIER_ORDER, tierForName} from "./catalog.mjs";
+
+export const VERSION = "0.1.0";
+export const DEFAULT_PORT = 7717;
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
+const TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".json": "application/json; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp", ".txt": "text/plain; charset=utf-8"};
+const sha = s => crypto.createHash("sha256").update(s).digest("hex");
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const clean = (s, n) => String(s ?? "").replace(/[\u0000-\u001f<>]/g, "").trim().slice(0, n);
+const ID = /^[a-z0-9][a-z0-9_.:-]{0,63}$/i;
+
+export class HttpError extends Error {
+  constructor(status, message, code){ super(message); this.status = status; this.code = code; }
+}
+
+export const lanAddresses = () => Object.values(os.networkInterfaces()).flat().filter(i => i && i.family === "IPv4" && !i.internal).map(i => i.address);
+
+/* Turn what a game sent into what the model server expects. Games written for the in-browser runtime send WebLLM's
+   dialect (a JSON schema as a string, extra_body.enable_thinking); everything else speaks plain OpenAI. */
+export function normalize(body, run){
+  if (!body || typeof body !== "object" || !Array.isArray(body.messages) || !body.messages.length) throw new HttpError(400, "messages must be a non-empty array.");
+  const b = {...body}, extra = b.extra_body && typeof b.extra_body === "object" ? b.extra_body : {};
+  delete b.extra_body;
+  b.model = run.model;
+  const rf = b.response_format;
+  if (rf?.type === "json_object" && rf.schema){
+    let schema = rf.schema;
+    if (typeof schema === "string"){ try { schema = JSON.parse(schema); } catch { schema = null; } }
+    b.response_format = schema ? {type: "json_schema", json_schema: {name: "reply", strict: true, schema}} : {type: "json_object"};
+  }
+  if (b.stream) b.stream_options = {...b.stream_options, include_usage: true};
+  if (run.kind === "llama"){
+    // Reasoning models think before every line unless told not to, and a game line doesn't need it.
+    const think = extra.enable_thinking ?? (run.think ? false : undefined);
+    if (think !== undefined) b.chat_template_kwargs = {...b.chat_template_kwargs, enable_thinking: !!think};
+  }
+  return Object.assign(b, run.request || {});
+}
+
+/* Which files of a Hugging Face repo make up the quantization we want. */
+export function chooseFiles(tree, pick = "Q4_K_M"){
+  const files = (Array.isArray(tree) ? tree : []).filter(f => f.type === "file" && /\.gguf$/i.test(f.path) && !/mmproj/i.test(f.path));
+  if (!files.length) return [];
+  let hit = files.filter(f => new RegExp(pick, "i").test(f.path));
+  if (!hit.length) hit = files.filter(f => /Q4/i.test(f.path));
+  if (!hit.length) hit = files;
+  const part = /-(\d{5})-of-(\d{5})\.gguf$/i;
+  const singles = hit.filter(f => !part.test(f.path)).sort((a, b) => (a.lfs?.size ?? a.size) - (b.lfs?.size ?? b.size));
+  let set;
+  if (singles.length) set = [singles.find(f => new RegExp(`[-.]${pick}\\.gguf$`, "i").test(f.path)) || singles[0]];
+  else {
+    const first = hit.filter(f => /-00001-of-/i.test(f.path)).sort((a, b) => a.path.localeCompare(b.path))[0];
+    if (!first) return [];
+    const stem = first.path.replace(part, "");
+    set = hit.filter(f => f.path.replace(part, "") === stem).sort((a, b) => a.path.localeCompare(b.path));
+  }
+  return set.map(f => ({path: f.path, size: f.lfs?.size ?? f.size ?? 0, sha: f.lfs?.oid || ""}));
+}
+
+const MOCK_LINES = ["That's a bold thing to say to someone you just met.", "Go on. I'm listening, against my better judgement.", "Hm. You might be more interesting than you look.", "I've heard worse. Not often, but I have."];
+function mockText(b, n){
+  const schema = b.response_format?.json_schema?.schema;
+  if (schema?.properties){
+    const o = {};
+    for (const [k, v] of Object.entries(schema.properties)) o[k] = v.enum ? v.enum[0] : v.type === "integer" || v.type === "number" ? 7 : v.type === "boolean" ? true : v.type === "array" ? [] : "A scripted answer.";
+    return JSON.stringify(o);
+  }
+  return b.response_format ? "{}" : MOCK_LINES[n % MOCK_LINES.length];
+}
+
+export async function createStation(opts = {}){
+  const home = opts.home || process.env.CZ_HOME || path.join(os.homedir(), ".cartridge-zone");
+  const root = opts.root || path.resolve(HERE, "..");
+  const hf = String(opts.hf || process.env.CZ_HF || "https://huggingface.co").replace(/\/+$/, "");
+  const webOrigins = new Set(opts.origins || ["https://cpaik.github.io"]);
+  const modelsDir = path.join(home, "models"), libDir = path.join(home, "library"), cfgFile = path.join(home, "station.json");
+  await fsp.mkdir(modelsDir, {recursive: true}); await fsp.mkdir(libDir, {recursive: true});
+
+  const cfg = {name: os.hostname().replace(/\.local$/, "") || "This computer", devices: [], lan: false, server: null, custom: [], tiers: {}, last: ""};
+  try { Object.assign(cfg, JSON.parse(await fsp.readFile(cfgFile, "utf8"))); } catch {}
+  let writing = Promise.resolve();
+  const saveCfg = () => (writing = writing.then(async () => { const tmp = cfgFile + ".tmp"; await fsp.writeFile(tmp, JSON.stringify(cfg, null, 2), {mode: 0o600}); await fsp.rename(tmp, cfgFile); }).catch(e => console.error("station: couldn't save settings", e)));
+
+  const st = {running: null, starting: null, downloads: {}, aborts: {}, pair: null, queue: Promise.resolve(), waiting: 0, error: "", external: [], externalAt: 0, mockN: 0};
+  let port = 0;
+  const servers = [];
+
+  /* ---------- models on disk ---------- */
+  const catalog = () => [...CATALOG, ...cfg.custom];
+  const modelDir = key => path.join(modelsDir, key.replace(/[^a-z0-9_.-]/gi, "_"));
+  async function installed(key){
+    if (opts.mock) return {files: ["mock.gguf"], size: 0};
+    try {
+      const m = JSON.parse(await fsp.readFile(path.join(modelDir(key), "model.json"), "utf8"));
+      await fsp.access(path.isAbsolute(m.files[0]) ? m.files[0] : path.join(modelDir(key), m.files[0]));
+      return m;
+    } catch { return null; }
+  }
+  async function refreshExternal(force){
+    if (!cfg.server?.url){ st.external = []; return; }
+    if (!force && Date.now() - st.externalAt < 5000) return;
+    st.externalAt = Date.now();
+    try {
+      const r = await fetch(cfg.server.url.replace(/\/+$/, "") + "/models", {headers: cfg.server.key ? {authorization: "Bearer " + cfg.server.key} : {}, signal: AbortSignal.timeout(3000)});
+      const j = r.ok ? await r.json() : {};
+      st.external = (j.data || j.models || []).map(m => clean(m.id || m.name, 120)).filter(Boolean).slice(0, 100);
+    } catch { st.external = []; }
+  }
+  async function listModels(){
+    await refreshExternal();
+    const out = [];
+    for (const m of catalog()){
+      const inst = await installed(m.key);
+      out.push({key: m.key, tier: m.tier, name: m.name, by: m.by, note: m.note || "", repo: m.repo || "", custom: !!m.custom, source: "download", gb: inst?.size ? +(inst.size / 1e9).toFixed(1) : m.gb || 0,
+        installed: !!inst, running: st.running?.key === m.key, starting: st.starting?.key === m.key, download: st.downloads[m.key] || null});
+    }
+    for (const id of st.external){
+      const key = "ext:" + id;
+      out.push({key, tier: cfg.tiers[key] || tierForName(id), name: id, by: "your own server", note: "", repo: "", custom: false, source: "server", gb: 0, installed: true, running: st.running?.key === key, starting: st.starting?.key === key, download: null});
+    }
+    return out;
+  }
+
+  async function resolveFiles(m){
+    let r;
+    try { r = await fetch(`${hf}/api/models/${m.repo}/tree/main?recursive=true`, {signal: AbortSignal.timeout(20000)}); }
+    catch (e) { throw new HttpError(502, `Couldn't reach Hugging Face to look up ${m.name}. Check your connection.`); }
+    if (r.status === 401 || r.status === 404) throw new HttpError(502, `Hugging Face has no public model named ${m.repo}.`);
+    if (!r.ok) throw new HttpError(502, `Hugging Face answered ${r.status} for ${m.repo}.`);
+    const files = chooseFiles(await r.json(), m.pick);
+    if (!files.length) throw new HttpError(502, `${m.repo} has no GGUF file to download.`);
+    return files;
+  }
+  async function fetchFile(m, f, dir, dl, signal){
+    const name = path.basename(f.path), dest = path.join(dir, name), part = dest + ".part";
+    try { if ((await fsp.stat(dest)).size === f.size){ dl.done += f.size; return name; } } catch {}
+    let have = 0; try { have = (await fsp.stat(part)).size; } catch {}
+    if (have > f.size){ await fsp.rm(part, {force: true}); have = 0; }
+    let hash = crypto.createHash("sha256");
+    if (have) for await (const c of fs.createReadStream(part)) hash.update(c);
+    dl.done += have;
+    if (have < f.size || !f.size){
+      const url = `${hf}/${m.repo}/resolve/main/${f.path.split("/").map(encodeURIComponent).join("/")}`;
+      const r = await fetch(url, {headers: have ? {range: `bytes=${have}-`} : {}, signal});
+      if (have && r.status !== 206){ dl.done -= have; have = 0; hash = crypto.createHash("sha256"); }   // the server ignored the range: start over
+      if (!r.ok) throw new Error(`Hugging Face answered ${r.status} for ${name}.`);
+      const out = fs.createWriteStream(part, {flags: have ? "a" : "w"});
+      try {
+        for await (const c of r.body){ hash.update(c); dl.done += c.length; if (!out.write(c)) await once(out, "drain"); }
+      } finally { await new Promise(res => out.end(res)); }
+    }
+    const size = (await fsp.stat(part)).size;
+    if (f.size && size !== f.size) throw new Error(`${name} arrived incomplete (${size} of ${f.size} bytes). Press Install again to resume.`);
+    if (f.sha && hash.digest("hex") !== f.sha){ await fsp.rm(part, {force: true}); throw new Error(`${name} failed its checksum and was deleted. Press Install to download it again.`); }
+    await fsp.rename(part, dest);
+    return name;
+  }
+  function install(key){
+    const m = catalog().find(x => x.key === key);
+    if (!m || !m.repo) throw new HttpError(404, "Unknown model.");
+    if (st.downloads[key] && !st.downloads[key].error) return;
+    const dl = st.downloads[key] = {done: 0, total: 0, file: "", error: ""}, ac = st.aborts[key] = new AbortController();
+    (async () => {
+      const files = await resolveFiles(m), dir = modelDir(key);
+      dl.total = files.reduce((a, f) => a + f.size, 0);
+      await fsp.mkdir(dir, {recursive: true});
+      try { const fsStat = await fsp.statfs(dir), free = fsStat.bavail * fsStat.bsize; if (dl.total && free < dl.total + 5e8) throw new Error(`Not enough disk space: ${m.name} needs ${(dl.total / 1e9).toFixed(1)} GB and ${(free / 1e9).toFixed(1)} GB is free.`); } catch (e) { if (/disk space/.test(e.message)) throw e; }
+      const names = [];
+      for (const f of files){ dl.file = path.basename(f.path); names.push(await fetchFile(m, f, dir, dl, ac.signal)); }
+      await fsp.writeFile(path.join(dir, "model.json"), JSON.stringify({key, repo: m.repo, files: names, size: dl.total, at: Date.now()}));
+      delete st.downloads[key];
+    })().catch(e => { dl.error = ac.signal.aborted ? "Paused. Press Install to pick up where it stopped." : String(e?.message || e); }).finally(() => { delete st.aborts[key]; });
+  }
+  async function removeModel(key){
+    if (st.running?.key === key) await stopModel();
+    st.aborts[key]?.abort(); delete st.downloads[key];
+    await fsp.rm(modelDir(key), {recursive: true, force: true});   // for a model added by file path this removes only our note about it, never the player's file
+    const i = cfg.custom.findIndex(m => m.key === key);
+    if (i >= 0){ cfg.custom.splice(i, 1); await saveCfg(); }
+  }
+  async function addModel(b){
+    const tier = TIER_ORDER.includes(b.tier) ? b.tier : null;
+    if (b.path){
+      const file = path.resolve(String(b.path));
+      if (!/\.gguf$/i.test(file)) throw new HttpError(400, "That isn't a .gguf file.");
+      let size; try { size = (await fsp.stat(file)).size; } catch { throw new HttpError(400, "No file at that path."); }
+      const key = "file-" + sha(file).slice(0, 10), name = clean(b.name, 60) || path.basename(file).replace(/\.gguf$/i, "");
+      await fsp.mkdir(modelDir(key), {recursive: true});
+      await fsp.writeFile(path.join(modelDir(key), "model.json"), JSON.stringify({key, files: [file], size, at: Date.now()}));
+      cfg.custom = cfg.custom.filter(m => m.key !== key).concat({key, tier: tier || tierForName(name), name, by: "a file on this computer", gb: +(size / 1e9).toFixed(1), note: "Added by you.", custom: true});
+      await saveCfg(); return key;
+    }
+    const repo = String(b.repo || "").trim().replace(/^https?:\/\/huggingface\.co\//, "").replace(/\/+$/, "");
+    if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new HttpError(400, "Name a Hugging Face repo as owner/name, for example bartowski/Llama-3.2-1B-Instruct-GGUF.");
+    const key = "hf-" + repo.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 50), name = clean(b.name, 60) || repo.split("/")[1].replace(/-GGUF$/i, "");
+    cfg.custom = cfg.custom.filter(m => m.key !== key).concat({key, tier: tier || tierForName(name), name, by: repo.split("/")[0], repo, pick: /^[\w.-]{1,24}$/.test(b.pick || "") ? b.pick : undefined, gb: 0, note: "Added by you.", custom: true});
+    await saveCfg(); return key;
+  }
+
+  /* ---------- running a model ---------- */
+  const freePort = () => new Promise((res, rej) => { const s = net.createServer(); s.once("error", rej); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => res(p)); }); });
+  function llamaBin(){
+    if (opts.llamaBin) return opts.llamaBin;
+    if (process.env.CZ_LLAMA_SERVER) return process.env.CZ_LLAMA_SERVER;
+    const local = path.join(home, "bin", process.platform === "win32" ? "llama-server.exe" : "llama-server");
+    return fs.existsSync(local) ? local : "llama-server";
+  }
+  async function stopModel(){
+    const run = st.running; st.running = null;
+    if (!run?.child || run.child.exitCode !== null) return;
+    run.child.kill();
+    await Promise.race([once(run.child, "exit"), sleep(5000).then(() => { try { run.child.kill("SIGKILL"); } catch {} })]);
+  }
+  async function runModel(key){
+    if (st.running?.key === key) return;
+    if (st.starting) throw new HttpError(409, "Another model is still starting.");
+    st.starting = {key}; st.error = "";
+    let child = null;
+    try {
+      await stopModel();
+      if (key.startsWith("ext:")){
+        await refreshExternal(true);
+        const id = key.slice(4);
+        if (!cfg.server?.url || !st.external.includes(id)) throw new HttpError(404, "Your model server doesn't list that model any more.");
+        st.running = {key, name: id, kind: "server", url: cfg.server.url.replace(/\/+$/, ""), auth: cfg.server.key || "", model: id};
+      } else {
+        const m = catalog().find(x => x.key === key), inst = m && await installed(key);
+        if (!inst) throw new HttpError(404, "That model isn't installed on this computer.");
+        if (opts.mock) st.running = {key, name: m.name, kind: "mock", model: key};
+        else {
+          const p = await freePort(), file = path.isAbsolute(inst.files[0]) ? inst.files[0] : path.join(modelDir(key), inst.files[0]);
+          const args = ["-m", file, "--host", "127.0.0.1", "--port", String(p), "-c", String(m.ctx || 8192), "-ngl", "999", "--jinja", ...(m.args || []), ...(opts.llamaArgs || [])];
+          child = spawn(llamaBin(), args, {stdio: ["ignore", "pipe", "pipe"]});
+          let log = ""; const keep = d => { log = (log + d).slice(-3000); };
+          child.stdout.on("data", keep); child.stderr.on("data", keep);
+          const failed = new Promise((_, rej) => {
+            child.once("error", e => rej(new HttpError(500, e.code === "ENOENT" ? "Couldn't find llama-server, the program that runs models. Install llama.cpp, or set CZ_LLAMA_SERVER to the path of llama-server." : `Couldn't start llama-server: ${e.message}`, "no_llama")));
+            child.once("exit", code => rej(new HttpError(500, `${m.name} stopped while loading (exit ${code}). ${log.trim().split("\n").slice(-3).join(" ").slice(0, 400)}`)));
+          });
+          const healthy = (async () => {
+            const until = Date.now() + (opts.startTimeout || 300000);
+            while (Date.now() < until){
+              try { if ((await fetch(`http://127.0.0.1:${p}/health`, {signal: AbortSignal.timeout(2000)})).ok) return; } catch {}
+              await sleep(250);
+            }
+            throw new HttpError(504, `${m.name} took too long to load.`);
+          })();
+          failed.catch(() => {});
+          await Promise.race([healthy, failed]);
+          const run = st.running = {key, name: m.name, kind: "llama", url: `http://127.0.0.1:${p}/v1`, model: key, child, think: !!m.think, request: m.request};
+          child.once("exit", code => { if (st.running === run){ st.running = null; st.error = `${m.name} stopped unexpectedly (exit ${code}).`; } });
+        }
+      }
+      cfg.last = key; saveCfg();
+    } catch (e) {
+      if (child && child.exitCode === null && !child.killed) try { child.kill(); } catch {}
+      st.error = e.message; throw e;
+    } finally { st.starting = null; }
+  }
+
+  /* ---------- chat ---------- */
+  /* One generation at a time: a GPU runs one stream well and two badly. Later requests wait their turn. */
+  function enqueue(signal, fn){
+    st.waiting++;
+    const turn = st.queue.then(() => signal.aborted ? null : fn());
+    st.queue = turn.catch(() => {});
+    return turn.finally(() => { st.waiting--; });
+  }
+  const speedOf = (tokens, t0, first) => { const s = Math.max(0.05, (Date.now() - (first || t0)) / 1000); return +(tokens / s).toFixed(1); };
+  async function upstream(body, signal){
+    const run = st.running;
+    if (!run) throw new HttpError(503, "No model is running on this computer yet. Open Cartridge Zone on it and start one.", "no_model");
+    const b = normalize(body, run);
+    if (run.kind === "mock") return {run, b, mock: mockText(b, st.mockN++)};
+    let r;
+    try { r = await fetch(run.url + "/chat/completions", {method: "POST", headers: {"content-type": "application/json", ...(run.auth ? {authorization: "Bearer " + run.auth} : {})}, body: JSON.stringify(b), signal}); }
+    catch (e) { if (signal.aborted) throw e; throw new HttpError(502, `Couldn't reach ${run.name}: ${e.message}`); }
+    if (!r.ok) throw new HttpError(r.status === 400 ? 400 : 502, `${run.name} answered ${r.status}: ${(await r.text()).slice(0, 300)}`);
+    return {run, b, r};
+  }
+  async function complete(body, signal){
+    const t0 = Date.now(), u = await upstream({...body, stream: false}, signal);
+    if (u.mock !== undefined) return {id: "cz-mock", object: "chat.completion", created: Math.floor(t0 / 1000), model: u.run.model, choices: [{index: 0, message: {role: "assistant", content: u.mock}, finish_reason: "stop"}], usage: {prompt_tokens: 0, completion_tokens: u.mock.split(/\s+/).length, extra: {decode_tokens_per_s: 60}}};
+    const j = await u.r.json();
+    if (j.usage) j.usage.extra = {decode_tokens_per_s: j.timings?.predicted_per_second || speedOf(j.usage.completion_tokens || 0, t0), ...j.usage.extra};
+    return j;
+  }
+  async function streamTo(res, body, signal){
+    const t0 = Date.now(), u = await upstream({...body, stream: true}, signal);
+    res.writeHead(200, {"content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache", "x-accel-buffering": "no"});
+    const send = o => res.write("data: " + JSON.stringify(o) + "\n\n");
+    let tokens = 0, first = 0, sawUsage = false, tps = 0;
+    if (u.mock !== undefined){
+      for (const w of u.mock.split(/(?<=\s)/)){ if (signal.aborted) return; send({id: "cz-mock", object: "chat.completion.chunk", model: u.run.model, choices: [{index: 0, delta: {content: w}, finish_reason: null}]}); tokens++; await sleep(opts.mockDelay ?? 15); }
+      send({id: "cz-mock", object: "chat.completion.chunk", model: u.run.model, choices: [{index: 0, delta: {}, finish_reason: "stop"}]});
+    } else {
+      const dec = new TextDecoder(); let buf = "";
+      for await (const chunk of u.r.body){
+        buf += dec.decode(chunk, {stream: true});
+        let i;
+        while ((i = buf.indexOf("\n")) >= 0){
+          const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+          if (!line.startsWith("data:")) continue;
+          const d = line.slice(5).trim(); if (!d || d === "[DONE]") continue;
+          let ch; try { ch = JSON.parse(d); } catch { continue; }
+          if (ch.choices?.[0]?.delta?.content){ tokens++; first ||= Date.now(); }
+          if (ch.timings?.predicted_per_second) tps = ch.timings.predicted_per_second;
+          if (ch.usage){ sawUsage = true; ch.usage.extra = {decode_tokens_per_s: tps || speedOf(ch.usage.completion_tokens || tokens, t0, first), ...ch.usage.extra}; }
+          send(ch);
+        }
+      }
+    }
+    if (!sawUsage) send({object: "chat.completion.chunk", choices: [], usage: {completion_tokens: tokens, extra: {decode_tokens_per_s: tps || speedOf(tokens, t0, first)}}});
+    res.write("data: [DONE]\n\n"); res.end();
+  }
+
+  /* ---------- pairing and devices ---------- */
+  const lanUrls = () => lanAddresses().map(a => `http://${a}:${port}`);
+  function pairStart(){
+    st.pair = {code: String(crypto.randomInt(0, 1e6)).padStart(6, "0"), expires: Date.now() + 5 * 60000, tries: 0};
+    return {code: st.pair.code, expires: st.pair.expires, lan: cfg.lan, urls: cfg.lan ? lanUrls() : []};
+  }
+  async function pair(b, origin){
+    const p = st.pair;
+    if (!p || Date.now() > p.expires){ st.pair = null; throw new HttpError(410, "There's no pairing code waiting. On your computer, open Cartridge Zone, go to Console and press Pair a device.", "no_code"); }
+    const got = Buffer.from(String(b.code ?? "").replace(/\D/g, "").padEnd(6, "x").slice(0, 6)), want = Buffer.from(p.code);
+    if (!crypto.timingSafeEqual(got, want)){
+      if (++p.tries >= 5) st.pair = null;
+      throw new HttpError(401, st.pair ? "That code doesn't match. Check the six digits on your computer." : "Too many wrong tries. Make a new code on your computer.", "bad_code");
+    }
+    st.pair = null;   // a code pairs one device
+    const token = crypto.randomBytes(32).toString("base64url");
+    const device = {id: crypto.randomBytes(6).toString("hex"), name: clean(b.name, 40) || "A device", hash: sha(token), at: Date.now(), last: Date.now(), origin: clean(origin, 80)};
+    cfg.devices.push(device); await saveCfg();
+    return {token, device: {id: device.id, name: device.name}, station: cfg.name};
+  }
+
+  /* ---------- library: carts and single-file games kept on this computer ---------- */
+  const libFile = id => path.join(libDir, id + ".json");
+  async function libList(){
+    const out = [];
+    for (const f of await fsp.readdir(libDir)){
+      if (!f.endsWith(".json")) continue;
+      try { const o = JSON.parse(await fsp.readFile(path.join(libDir, f), "utf8")); out.push({id: o.id, kind: o.kind, title: o.title, at: o.at, bytes: o.bytes}); } catch {}
+    }
+    return out.sort((a, b) => b.at - a.at);
+  }
+  async function libPut(b){
+    const id = String(b.id || ""), kind = b.kind === "game" ? "game" : "cart";
+    if (!ID.test(id)) throw new HttpError(400, "A library id is letters, digits, dashes and underscores.");
+    const item = kind === "game" ? {html: String(b.html || "")} : {cart: b.cart};
+    if (kind === "game" ? !item.html.trim() : !item.cart || typeof item.cart !== "object") throw new HttpError(400, kind === "game" ? "A game needs its html." : "A cart needs its cart object.");
+    const o = {id, kind, title: clean(b.title, 80) || id, meta: b.meta && typeof b.meta === "object" ? b.meta : {}, ...item, at: Date.now()};
+    o.bytes = Buffer.byteLength(JSON.stringify(item));
+    await fsp.writeFile(libFile(id), JSON.stringify(o));
+    return {id, kind, title: o.title, at: o.at, bytes: o.bytes};
+  }
+
+  /* ---------- http ---------- */
+  const status = () => ({app: "cartridge-zone-station", version: VERSION, name: cfg.name, mock: !!opts.mock,
+    running: st.running ? {key: st.running.key, name: st.running.name, kind: st.running.kind} : null, starting: st.starting?.key || null, error: st.error,
+    downloads: st.downloads, waiting: st.waiting, last: cfg.last, lan: {on: cfg.lan, urls: cfg.lan ? lanUrls() : []}, server: cfg.server?.url || ""});
+  const ownHosts = () => new Set(["127.0.0.1", "localhost", "[::1]", ...lanAddresses(), os.hostname().toLowerCase(), os.hostname().toLowerCase().replace(/\.local$/, "") + ".local", ...(opts.hosts || [])]);
+  const sendJson = (res, code, o) => { if (res.headersSent){ res.end(); return; } const s = JSON.stringify(o); res.writeHead(code, {"content-type": "application/json; charset=utf-8", "cache-control": "no-store", "content-length": Buffer.byteLength(s)}); res.end(s); };
+  async function readJson(req, max = 4e6){
+    const parts = []; let n = 0;
+    for await (const c of req){ n += c.length; if (n > max) throw new HttpError(413, "That request is too large."); parts.push(c); }
+    if (!n) return {};
+    try { const o = JSON.parse(Buffer.concat(parts).toString("utf8")); if (!o || typeof o !== "object") throw 0; return o; } catch { throw new HttpError(400, "The request body must be JSON."); }
+  }
+  function pageFile(){
+    if (opts.page) return path.resolve(opts.page);
+    const live = path.join(root, "index.html");
+    try { if (fs.readFileSync(live, "utf8").includes("stationBoot")) return live; } catch {}
+    return path.join(root, "dev.html");   // until the desktop support is promoted to the live page
+  }
+  async function sendFile(res, file, headers = {}){
+    let data; try { data = await fsp.readFile(file); } catch { throw new HttpError(404, "Not found."); }
+    res.writeHead(200, {"content-type": TYPES[path.extname(file).toLowerCase()] || "application/octet-stream", "cache-control": "no-store", "content-length": data.length, "x-content-type-options": "nosniff", ...headers});
+    res.end(data);
+  }
+
+  async function handle(req, res){
+    const url = new URL(req.url, "http://station"), p = decodeURIComponent(url.pathname), method = req.method;
+    const origin = req.headers.origin || "", host = String(req.headers.host || "").toLowerCase().replace(/:\d+$/, "");
+    if (!ownHosts().has(host)) throw new HttpError(421, "This station doesn't answer to that host name.");   // stops DNS rebinding
+    const loop = LOOPBACK.has(req.socket.remoteAddress), own = !!origin && [...ownHosts()].some(h => origin === `http://${h}:${port}`);
+    const localDev = !!origin && !own && /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(origin);
+    const allowed = !!origin && !own && (localDev || webOrigins.has(origin));
+    if (allowed){
+      res.setHeader("access-control-allow-origin", origin); res.setHeader("vary", "origin");
+      res.setHeader("access-control-allow-headers", "authorization, content-type");
+      res.setHeader("access-control-allow-methods", "GET, POST, DELETE, OPTIONS");
+      res.setHeader("access-control-allow-private-network", "true"); res.setHeader("access-control-max-age", "600");
+    }
+    if (method === "OPTIONS"){ res.writeHead(allowed || own || !origin ? 204 : 403); return res.end(); }
+    if (origin && !own && !allowed) throw new HttpError(403, "This site isn't allowed to use the station.");
+
+    const site = req.headers["sec-fetch-site"], token = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization || "")?.[1];
+    const device = token ? cfg.devices.find(d => d.hash === sha(token)) : null;
+    const level = loop && (!origin || own) && (!site || site === "same-origin" || site === "none") ? "admin" : device ? "play" : loop && localDev ? "play" : "none";
+    if (device && Date.now() - device.last > 60000){ device.last = Date.now(); saveCfg(); }
+    const need = l => {
+      if (l === "admin" && level !== "admin") throw new HttpError(403, "Only Cartridge Zone on the computer itself can do that.", "admin_only");
+      if (l === "play" && level === "none") throw new HttpError(401, "Pair this device with your computer first.", "pair");
+    };
+    const ok = (o = {ok: true}) => sendJson(res, 200, o);
+
+    /* the page and its files */
+    if (method === "GET" || method === "HEAD"){
+      if (p === "/" || p === "/index.html" || p === "/dev.html") return sendFile(res, pageFile());
+      if (p === "/sdk/cartridge.js") return sendFile(res, path.join(root, "sdk", "cartridge.js"), allowed ? {} : {"access-control-allow-origin": "*"});
+      const m = /^\/(games|community)\/([\w.\-/]+)$/.exec(p);
+      if (m && !p.includes("..")) return sendFile(res, path.join(root, m[1], m[2]), {"content-security-policy": "sandbox allow-scripts allow-forms allow-modals"});   // game files never run with this origin's rights
+    }
+
+    /* the game interface */
+    if (p === "/v1/models" && method === "GET"){
+      need("play");
+      const list = await listModels();
+      return ok({object: "list", data: list.filter(m => m.installed).sort((a, b) => b.running - a.running).map(m => ({id: m.key, object: "model", owned_by: "cartridge-zone", name: m.name, tier: m.tier, ready: m.running}))});
+    }
+    if (p === "/v1/chat/completions" && method === "POST"){
+      need("play");
+      const body = await readJson(req), ac = new AbortController();
+      res.on("close", () => { if (!res.writableEnded) ac.abort(); });
+      try { return await enqueue(ac.signal, async () => body.stream ? streamTo(res, body, ac.signal) : ok(await complete(body, ac.signal))); }
+      catch (e) { if (ac.signal.aborted) return; throw e; }
+    }
+    if (p === "/ask" && method === "POST"){
+      // The shortest way in: {"prompt": "...", "system": "...", "schema": {...}} -> {"text": "...", "data": {...}}
+      need("play");
+      const b = await readJson(req), ac = new AbortController();
+      res.on("close", () => { if (!res.writableEnded) ac.abort(); });
+      const prompt = String(b.prompt ?? b.user ?? "").trim();
+      if (!prompt) throw new HttpError(400, 'Send {"prompt": "..."}.');
+      const messages = [...(b.system ? [{role: "system", content: String(b.system)}] : []), ...(Array.isArray(b.history) ? b.history : []), {role: "user", content: prompt}];
+      const body = {messages, max_tokens: Number.isFinite(+b.max_tokens) ? +b.max_tokens : 200, temperature: Number.isFinite(+b.temperature) ? +b.temperature : b.schema ? 0.2 : 0.8, ...(b.schema ? {response_format: {type: "json_object", schema: b.schema}} : {})};
+      try {
+        const j = await enqueue(ac.signal, () => complete(body, ac.signal)); if (!j) return;
+        const text = String(j.choices?.[0]?.message?.content ?? "").trim();
+        let data; if (b.schema){ try { data = JSON.parse(text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "")); } catch { data = null; } }
+        return ok({text, ...(b.schema ? {data} : {}), model: st.running?.name || "", tokens: j.usage?.completion_tokens || 0});
+      } catch (e) { if (ac.signal.aborted) return; throw e; }
+    }
+
+    /* the station's own interface */
+    if (p === "/cz/hello" && method === "GET") return ok({app: "cartridge-zone-station", version: VERSION, name: cfg.name, level, device: device ? {id: device.id, name: device.name} : null, running: st.running?.name || null});
+    if (p === "/cz/pair" && method === "POST") return ok(await pair(await readJson(req), origin));
+    if (p === "/cz/status" && method === "GET"){ need("play"); return ok(status()); }
+    if (p === "/cz/models" && method === "GET"){ need("play"); return ok({tiers: TIERS, order: TIER_ORDER, models: await listModels(), status: status()}); }
+    if (p === "/cz/run" && method === "POST"){ need("play"); await runModel(String((await readJson(req)).key || "")); return ok(status()); }
+    if (p === "/cz/library" && method === "GET"){ need("play"); return ok({items: await libList()}); }
+    const lib = /^\/cz\/library\/([^/]+)$/.exec(p);
+    if (lib && method === "GET"){ need("play"); if (!ID.test(lib[1])) throw new HttpError(404, "Not found."); try { return ok(JSON.parse(await fsp.readFile(libFile(lib[1]), "utf8"))); } catch { throw new HttpError(404, "That isn't in the library."); } }
+
+    if (p.startsWith("/cz/")){
+      need("admin");
+      if (p === "/cz/stop" && method === "POST"){ await stopModel(); return ok(status()); }
+      if (p === "/cz/pair/start" && method === "POST") return ok(pairStart());
+      if (p === "/cz/devices" && method === "GET") return ok({devices: cfg.devices.map(d => ({id: d.id, name: d.name, at: d.at, last: d.last, origin: d.origin}))});
+      const dev = /^\/cz\/devices\/([0-9a-f]+)$/.exec(p);
+      if (dev && method === "DELETE"){ cfg.devices = cfg.devices.filter(d => d.id !== dev[1]); await saveCfg(); return ok(); }
+      if (p === "/cz/lan" && method === "POST"){ await setLan(!!(await readJson(req)).on); return ok(status()); }
+      if (p === "/cz/name" && method === "POST"){ cfg.name = clean((await readJson(req)).name, 40) || cfg.name; await saveCfg(); return ok(status()); }
+      if (p === "/cz/server" && method === "POST"){
+        const b = await readJson(req), u = String(b.url || "").trim().replace(/\/+$/, "");
+        if (u && !/^https?:\/\/[^\s/]+(\/[^\s]*)?$/.test(u)) throw new HttpError(400, "That doesn't look like a server address. Ollama's is http://localhost:11434/v1.");
+        if (st.running?.kind === "server") await stopModel();
+        cfg.server = u ? {url: u, key: clean(b.key, 200)} : null; await saveCfg(); await refreshExternal(true);
+        if (u && !st.external.length) throw new HttpError(502, `Saved, but ${u} didn't list any models. Is it running?`, "no_models");
+        return ok({models: st.external});
+      }
+      if (p === "/cz/tier" && method === "POST"){ const b = await readJson(req); if (TIER_ORDER.includes(b.tier) && typeof b.key === "string"){ cfg.tiers[b.key] = b.tier; await saveCfg(); } return ok(); }
+      if (p === "/cz/models/install" && method === "POST"){ install(String((await readJson(req)).key || "")); return ok(status()); }
+      if (p === "/cz/models/pause" && method === "POST"){ st.aborts[String((await readJson(req)).key || "")]?.abort(); return ok(status()); }
+      if (p === "/cz/models/add" && method === "POST") return ok({key: await addModel(await readJson(req))});
+      const mod = /^\/cz\/models\/([^/]+)$/.exec(p);
+      if (mod && method === "DELETE"){ if (!ID.test(mod[1])) throw new HttpError(404, "Unknown model."); await removeModel(mod[1]); return ok(status()); }
+      if (p === "/cz/library" && method === "POST") return ok(await libPut(await readJson(req, 3e6)));
+      if (lib && method === "DELETE"){ if (ID.test(lib[1])) await fsp.rm(libFile(lib[1]), {force: true}); return ok(); }
+    }
+    throw new HttpError(404, "Not found. Games use POST /v1/chat/completions, GET /v1/models, or POST /ask.");
+  }
+  const listener = (req, res) => handle(req, res).catch(e => {
+    if (!(e instanceof HttpError)) console.error("station:", e);
+    if (res.headersSent) return res.end();
+    sendJson(res, e.status || 500, {error: {message: e instanceof HttpError ? e.message : "Something went wrong inside the station.", code: e.code || "error"}});
+  });
+
+  /* The page is always reachable on this computer. Other devices can reach it only while phone play is on. */
+  const listen = (hostName, p) => new Promise((res, rej) => { const s = http.createServer(listener); s.once("error", rej); s.listen(p, hostName, () => { servers.push(s); res(s); }); });
+  let lanServers = [];
+  async function setLan(on){
+    for (const s of lanServers){ s.closeAllConnections?.(); await new Promise(r => s.close(r)); servers.splice(servers.indexOf(s), 1); }
+    lanServers = [];
+    if (on) for (const a of lanAddresses()){ try { lanServers.push(await listen(a, port)); } catch (e) { console.error(`station: couldn't listen on ${a}:${port}`, e.message); } }
+    cfg.lan = on && lanServers.length > 0; await saveCfg();
+  }
+  port = (await listen("127.0.0.1", opts.port ?? DEFAULT_PORT)).address().port;
+  if (opts.lan ?? cfg.lan) await setLan(true);
+
+  return {
+    port, url: `http://127.0.0.1:${port}`, home, cfg, state: st, status, listModels, runModel, stopModel, install, pairStart, setLan, lanUrls,
+    async close(){
+      for (const a of Object.values(st.aborts)) a.abort();
+      await stopModel();
+      for (const s of servers){ s.closeAllConnections?.(); await new Promise(r => s.close(r)); }
+      await writing;
+    }
+  };
+}
+
+/* node desktop/station.mjs [--port 7717] [--lan] [--mock] [--home DIR] [--page FILE] */
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)){
+  const a = process.argv.slice(2), val = k => { const i = a.indexOf(k); return i >= 0 ? a[i + 1] : undefined; };
+  const station = await createStation({port: val("--port") ? +val("--port") : undefined, lan: a.includes("--lan") || undefined, mock: a.includes("--mock"), home: val("--home"), page: val("--page")});
+  console.log(`Cartridge Zone is running at ${station.url}${station.cfg.lan ? "\nOn your phone (same Wi-Fi): " + station.lanUrls().join("  ") : ""}`);
+  const stop = async () => { await station.close(); process.exit(0); };
+  process.on("SIGINT", stop); process.on("SIGTERM", stop);
+}

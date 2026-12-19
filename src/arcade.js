@@ -130,9 +130,9 @@ function showGameGate(on){
   const g = $("#gGate"); if (!g) return; g.hidden = !on;
   if (on){
     const k = DB.rt, isLoc = isLocalRt(k);
-    $("#gGateTxt").textContent = isLoc ? `This game will talk to your local server (${DB.local.url}).` : S.gpu ? `This game runs on the ${RT[k].name} runtime: ${RT[k].model}, ${gbOf(k)} GB, downloaded once and cached.` : "This browser doesn't support WebGPU. Connect a local Ollama / LM Studio server instead.";
+    $("#gGateTxt").textContent = isLoc ? (ST.on ? stationGateText() : `This game will talk to your local server (${DB.local.url}).`) : S.gpu ? `This game runs on the ${RT[k].name} runtime: ${RT[k].model}, ${gbOf(k)} GB, downloaded once and cached.` : "This browser doesn't support WebGPU. Connect a local Ollama / LM Studio server instead.";
     $("#gGateBtn").hidden = !canUseRt(k);
-    $("#gGateBtn").textContent = isLoc ? "Connect local server" : isCached(k) ? "Start runtime" : "Install and play";
+    $("#gGateBtn").textContent = isLoc ? (ST.on ? "Start playing" : "Connect local server") : isCached(k) ? "Start runtime" : "Install and play";
   }
 }
 function cleanChat(b){

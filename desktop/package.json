@@ -1,0 +1,16 @@
+{
+  "name": "cartridge-zone-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Cartridge Zone desktop app: downloads and runs models on this computer, and shares them with your browser and phone.",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "demo": "electron . --mock",
+    "station": "node station.mjs",
+    "test": "node ../test/station.mjs"
+  },
+  "devDependencies": {
+    "electron": "^45.0.0"
+  }
+}

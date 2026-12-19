@@ -14,6 +14,7 @@ let DB = {rate:{}, plays:{}, best:{}, carts:[], tokens:0, rt:"pocket", models:{}
 try { Object.assign(DB, JSON.parse(localStorage.getItem("cz") || "{}")); } catch {}
 DB.local = Object.assign({url:"http://localhost:11434/v1", model:"", key:""}, DB.local || {});
 DB.models = DB.models || {}; DB.bench = DB.bench || {};
+DB.station = Object.assign({base:"", token:"", name:"", seen:0}, DB.station || {});
 /* Runtime ids from before tiers held a choice of models: keep those players on the model they had. */
 { const old = {qwen15:["pocket", "qwen25-15b"], qwen3:["desk", "qwen25-3b"]}[DB.rt]; if (old){ DB.rt = old[0]; DB.models[old[0]] = DB.models[old[0]] || old[1]; } }
 const save = () => { try { localStorage.setItem("cz", JSON.stringify(DB)); } catch {} };
@@ -55,9 +56,12 @@ const SFX = (() => {
 const ORDER = [...TIER_ORDER, "local"];
 const S = {gpu:null, f16:true, engine:null, lib:null, appConfig:null, loaded:null, loadedModel:null, loading:false, cachedM:{}, busy:false, checked:false, lastTps:0, localModel:""};
 const isLocalRt = k => k === "local";
-const LOCAL_MODEL = {key:"local", tier:"local", by:"your own server", gb:[0, 0], get name(){ return S.localModel || DB.local.model || "Ollama / LM Studio"; }};
+/* The desktop app (desktop/station.mjs), when this page is served by it or has been paired with it. It takes over the "local" runtime. */
+const ST = {on:false, base:"", level:"none", name:"", status:null, models:[], tiers:{}, order:[], pair:null, devices:[], library:[], note:"", poll:0};
+const localCfg = () => ST.on ? {url:ST.base + "/v1", key:DB.station.token || "", model:ST.status?.running?.key || "", station:true} : DB.local;
+const LOCAL_MODEL = {key:"local", tier:"local", gb:[0, 0], get by(){ return ST.on ? ST.name || "your computer" : "your own server"; }, get name(){ return ST.on ? ST.status?.running?.name || "Desktop app" : S.localModel || DB.local.model || "Ollama / LM Studio"; }};
 const modelFor = k => isLocalRt(k) ? LOCAL_MODEL : chooseModel(k, {f16:S.f16, picked:DB.models, cached:S.cachedM});
-const RT = Object.fromEntries(ORDER.map(k => [k, {local:isLocalRt(k), get name(){ return isLocalRt(k) ? "Local server" : TIERS[k].name; }, get model(){ return modelFor(k).name; },
+const RT = Object.fromEntries(ORDER.map(k => [k, {local:isLocalRt(k), get name(){ return isLocalRt(k) ? (ST.on ? "Desktop app" : "Local server") : TIERS[k].name; }, get model(){ return modelFor(k).name; },
   get judge(){ return isLocalRt(k) ? TIERS.tower.judge : modelFor(k).judge ?? TIERS[k].judge; }, get tier(){ return isLocalRt(k) ? TIER_ORDER.length - 1 : TIER_ORDER.indexOf(k); }}]));
 const modelId = k => isLocalRt(k) ? LOCAL_MODEL.name : buildOf(modelFor(k), S.f16);
 const gbOf = k => isLocalRt(k) ? 0 : modelGb(modelFor(k), S.f16);
@@ -119,12 +123,12 @@ function portraitSVG(c, mood = "neutral"){
 /* ---------- WebGPU + runtime + local OpenAI server ---------- */
 async function detect(){
   if (MOCK){ S.gpu = {vendor:"demo"}; setGpu(true, "Demo mode"); return; }
-  if (!navigator.gpu){ setGpu(false, "No WebGPU · use Local server or Demo"); return; }
+  if (!navigator.gpu){ if (ST.on) setGpu(true, `Playing on ${ST.name || "your computer"}`); else setGpu(false, "No WebGPU · use Local server or Demo"); return; }
   try {
     const ad = await navigator.gpu.requestAdapter(); if (!ad) throw 0;
     S.gpu = ad; S.f16 = ad.features.has("shader-f16");
     const i = ad.info || {}; setGpu(true, `WebGPU · ${[i.vendor, i.architecture].filter(Boolean).join(" ") || "GPU ready"}${S.f16 ? "" : " · f32"}`);
-  } catch { setGpu(false, "No usable WebGPU GPU · use Local server"); }
+  } catch { if (ST.on) setGpu(true, `Playing on ${ST.name || "your computer"}`); else setGpu(false, "No usable WebGPU GPU · use Local server"); }
 }
 function setGpu(ok, t){ $("#gpuDot").className = "dot " + (ok ? "y" : "n"); $("#gpuTxt").textContent = t; if (!ok){ $("#ptxt").style.display = "block"; $("#ptxt").innerHTML = `No WebGPU in this browser. Switch runtime to <b>Local server</b> (Ollama / LM Studio), use Chrome/Edge/Safari 26+, or <a href="?mock#portal">try the scripted demo</a>.`; } renderRt(); }
 async function lib(){
@@ -153,18 +157,18 @@ function createLocalEngine(cfg){
       async create(req){
         ctrl = new AbortController();
         const body = {...req, model:cfg.model || S.localModel || "llama3.2"};
-        if (body.response_format?.type === "json_object" && body.response_format.schema){
+        if (!cfg.station && body.response_format?.type === "json_object" && body.response_format.schema){   // the desktop app translates the schema itself; other servers get plain JSON mode
           body.response_format = {type:"json_object"};
         }
         const t0 = performance.now();
         const res = await fetch(base + "/chat/completions", {method:"POST", headers:hdrs(), body:JSON.stringify(body), signal:ctrl.signal});
-        if (!res.ok) throw new Error(`Local server ${res.status}: ${(await res.text()).slice(0, 140)}`);
+        if (!res.ok){ const t = await res.text(); let j = null; try { j = JSON.parse(t).error; } catch {} throw Object.assign(new Error(cfg.station && j?.message ? j.message : `Local server ${res.status}: ${t.slice(0, 140)}`), {status:res.status, code:j?.code}); }
         if (!req.stream){
           const j = await res.json(); ctrl = null; return j;
         }
         const reader = res.body.getReader(), dec = new TextDecoder();
         return (async function*(){
-          let buf = "", toks = 0;
+          let buf = "", toks = 0, sawUsage = false;
           try {
             while (true){
               const {value, done} = await reader.read(); if (done) break;
@@ -173,11 +177,14 @@ function createLocalEngine(cfg){
               for (const raw of lines){
                 const line = raw.trim(); if (!line.startsWith("data:")) continue;
                 const d = line.slice(5).trim(); if (!d || d === "[DONE]") continue;
-                try { const ch = JSON.parse(d); if (ch.choices?.[0]?.delta?.content) toks++; yield ch; } catch {}
+                let ch; try { ch = JSON.parse(d); } catch { continue; }
+                if (ch.choices?.[0]?.delta?.content) toks++;
+                if (ch.usage){ sawUsage = true; if (!ch.usage.extra?.decode_tokens_per_s) ch.usage.extra = {...ch.usage.extra, decode_tokens_per_s:toks / Math.max(0.05, (performance.now() - t0) / 1000)}; }
+                yield ch;
               }
             }
             const dt = Math.max(0.05, (performance.now() - t0) / 1000);
-            yield {choices:[], usage:{completion_tokens:toks, extra:{decode_tokens_per_s:toks / dt}}};
+            if (!sawUsage) yield {choices:[], usage:{completion_tokens:toks, extra:{decode_tokens_per_s:toks / dt}}};   // servers that report usage themselves are not counted twice
           } finally { ctrl = null; }
         })();
       }
@@ -194,12 +201,12 @@ async function probeLocal(url, key){
 function renderRt(){
   if (!ORDER.includes(DB.rt)) DB.rt = "pocket";
   $("#rtSel").innerHTML = TIER_ORDER.map(k => `<optgroup label="${TIERS[k].name} · ${TIERS[k].budget}">${modelsIn(k).filter(m => runsHere(m, S.f16)).map(m => `<option value="${k}:${m.key}" ${DB.rt === k && modelFor(k).key === m.key ? "selected" : ""}>${TIERS[k].name}: ${m.name} · ${modelGb(m, S.f16)} GB${S.cachedM[m.key] ? " · installed" : ""}</option>`).join("")}</optgroup>`).join("")
-    + `<optgroup label="Your own server · no download here"><option value="local" ${DB.rt === "local" ? "selected" : ""}>Local server: ${esc(LOCAL_MODEL.name)}</option></optgroup>`;
+    + `<optgroup label="${ST.on ? "On " + esc(ST.name || "your computer") + " · outside the browser" : "Your own server · no download here"}"><option value="local" ${DB.rt === "local" ? "selected" : ""}>${RT.local.name}: ${esc(LOCAL_MODEL.name)}</option></optgroup>`;
   const k = DB.rt, isLoc = isLocalRt(k);
   $("#rtBtn").textContent = isRunning(k) ? "Running" : isLoc ? "Connect" : isCached(k) ? "Start" : `Install ${gbOf(k)} GB`;
   $("#rtBtn").disabled = !canUseRt(k) || S.loading || isRunning(k);
   $("#rtBtn").className = isRunning(k) ? "ok" : "go";
-  if ($("#localCfgBtn")) $("#localCfgBtn").hidden = !isLoc;
+  if ($("#localCfgBtn")) $("#localCfgBtn").hidden = !isLoc || ST.on;
   if ($("#muteBtn")) $("#muteBtn").textContent = DB.mute ? "🔇 Sound off" : "🔊 Sound on";
   const cur = modelFor(k), top = isLoc ? null : modelsIn(k).find(m => runsHere(m, S.f16));
   $("#rtNew").hidden = !(top && cur.classic && top.key !== cur.key); if (!$("#rtNew").hidden) $("#rtNew").textContent = `New for ${TIERS[k].name}: ${top.name}. Compare models on the Console page.`;
@@ -211,19 +218,23 @@ async function loadRuntime(k){
   if (isLocalRt(k)){
     S.loading = true; DB.rt = k; save(); renderRt(); if (G) renderGate();
     try {
-      progress(0.3, `Connecting to ${DB.local.url}…`);
-      const models = await probeLocal(DB.local.url, DB.local.key);
-      S.localModel = DB.local.model || models[0] || "";
-      if (!S.localModel) throw new Error("No models reported by server. Pick a model in Local server settings.");
-      const old = S.engine; S.engine = createLocalEngine({...DB.local, model:S.localModel});
+      if (ST.on) S.localModel = await stationReady();
+      else {
+        progress(0.3, `Connecting to ${DB.local.url}…`);
+        const models = await probeLocal(DB.local.url, DB.local.key);
+        S.localModel = DB.local.model || models[0] || "";
+        if (!S.localModel) throw new Error("No models reported by server. Pick a model in Local server settings.");
+      }
+      const old = S.engine; S.engine = createLocalEngine(ST.on ? localCfg() : {...DB.local, model:S.localModel});
       if (old && !old.isLocal) old.unload?.().catch(() => {});   // free the GPU memory the in-browser model was holding
       S.loaded = k; S.loadedModel = "local"; if (BR.waiters.length) showGameGate(false);
-      progress(1, `Connected to local server (${S.localModel}).`);
+      progress(1, ST.on ? `${S.localModel} is running on ${ST.name || "your computer"}.` : `Connected to local server (${S.localModel}).`);
       setTimeout(() => { $("#bar").style.display = "none"; }, 1200);
       toast(`Connected to ${S.localModel}`); runtimeReady();
     } catch (e) {
-      console.error(e); progress(0, `Couldn't connect to ${DB.local.url}: ${e?.message || e}. Make sure CORS is enabled (e.g. OLLAMA_ORIGINS=*).`);
-      openLocalDlg();
+      console.error(e);
+      if (ST.on){ progress(0, String(e?.message || e)); if (e?.code === "pair") openPairDlg(); else if (ST.level === "admin" && !ST.models.some(m => m.installed)) location.hash = "#console"; }
+      else { progress(0, `Couldn't connect to ${DB.local.url}: ${e?.message || e}. Make sure CORS is enabled (e.g. OLLAMA_ORIGINS=*).`); openLocalDlg(); }
     }
     S.loading = false; renderRt(); if (G){ renderGate(); renderRtWarn(); } if (!BR.waiters.length) showGameGate(false); else showGameGate(true);
     return;
@@ -431,10 +442,10 @@ function renderGate(){
   $("#inp").hidden = !ready || !!G?.over;
   $("#overBar").hidden = !G?.over;
   const k = DB.rt, isLoc = isLocalRt(k);
-  $("#gateTxt").textContent = !S.checked ? "Checking for WebGPU…" : isLoc ? `Local server: ${DB.local.url}${DB.local.model ? " · " + DB.local.model : ""}.` : S.gpu ? `${RT[k].name} runtime: ${RT[k].model}, ${gbOf(k)} GB, downloaded once and cached.` : "No WebGPU in this browser. Connect a local Ollama / LM Studio server, or try demo mode.";
+  $("#gateTxt").textContent = !S.checked ? "Checking for WebGPU…" : isLoc ? (ST.on ? stationGateText() : `Local server: ${DB.local.url}${DB.local.model ? " · " + DB.local.model : ""}.`) : S.gpu ? `${RT[k].name} runtime: ${RT[k].model}, ${gbOf(k)} GB, downloaded once and cached.` : "No WebGPU in this browser. Connect a local Ollama / LM Studio server, or try demo mode.";
   $("#gateBtn").disabled = !canUseRt(k) || S.loading;
   $("#gateBtn").hidden = S.checked && !canUseRt(k);
-  $("#gateBtn").textContent = S.loading ? (isLoc ? "Connecting…" : "Installing…") : isLoc ? "Connect local server" : isCached(k) ? "Start runtime" : "Install and play";
+  $("#gateBtn").textContent = S.loading ? (isLoc ? "Connecting…" : "Installing…") : isLoc ? (ST.on ? "Start playing" : "Connect local server") : isCached(k) ? "Start runtime" : "Install and play";
   if ($("#gateLocalBtn")) $("#gateLocalBtn").hidden = !(S.checked && !S.gpu && !isLoc);
 }
 $("#gateBtn").onclick = () => loadRuntime(DB.rt);
@@ -663,7 +674,7 @@ document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#end").
 let PROBED = null;
 function probe(){ return PROBED || (PROBED = probe1()); }
 async function probe1(){
-  if (MOCK) return;
+  if (MOCK || await stationBoot()) return;   // with the desktop app there, the page works without reaching any model host
   const t = new Promise(r => setTimeout(() => r("slow"), 4000));
   const f = fetch("https://huggingface.co/api/models/mlc-ai/Llama-3.2-1B-Instruct-q4f16_1-MLC", {method:"HEAD", mode:"no-cors", cache:"no-store"}).then(() => "ok", () => "blocked");
   if (await Promise.race([f, t]) === "blocked"){ MOCK = PREVIEW = true; $("#demoBar").hidden = false; $("#demoTxt").textContent = "Shared preview: scripted replies, no model. The playable version runs a real model on your own GPU."; }

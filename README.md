@@ -32,6 +32,45 @@ The **Console** page (`#console`) is where a player chooses what runs on their G
 
 **Voices.** The *Voice* chip on every play screen reads the character's lines aloud. Two engines, both on the device: [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) (an 82M text-to-speech model, about 90 MB, 28 English voices, downloaded once) or the browser's own offline voices. Carts can name a voice for their character. There is no microphone input: the browser's speech recognition can send audio to a server, which would break the promise that nothing leaves the device.
 
+## Desktop app (early)
+
+`desktop/` is the start of a Steam-style launcher: one program on your computer that downloads models, runs them, and lets every game use them, whether the game is in the app's window, a browser tab, or your phone.
+
+```
+cd desktop
+npm install
+npm start            # the app window
+npm run demo         # the same, with scripted replies instead of a model
+node station.mjs     # no window: just the local service, at http://127.0.0.1:7717
+```
+
+- **Models live on disk, outside the browser.** The Console page gains a *This computer* panel: install (resumable, checksummed downloads from Hugging Face), start, stop, remove. Files go in `~/.cartridge-zone/models`. Because nothing has to fit in a browser tab, there is a fourth tier, **Studio**, for models like Muse Glimmer 30B. You can also add any GGUF repo by name.
+- **Running them** uses llama.cpp's `llama-server`, which you install yourself for now (it is not bundled yet): put it on your PATH or set `CZ_LLAMA_SERVER`. Or skip that and point the app at Ollama or LM Studio; their models appear in the same list.
+- **Play on your phone.** Turn on *phone play*, open the address it shows on a phone on the same Wi-Fi, and type the six-digit code. The phone shows the game; the computer does the thinking. Carts you keep on the computer appear on the phone.
+- **Who can use it.** The app's own page on the computer can do everything. A paired device, or a page served from `localhost` (a developer's game), can chat and start an installed model. Nobody else gets past hello: other sites are refused, the port is closed to the network until phone play is on, and only a hash of each device's token is stored.
+- **Not built yet:** an installer, a bundled llama.cpp, playing away from home (that needs a relay, and accounts to go with it), and syncing your profile between devices. On your home network the phone link is plain http.
+
+`node test/station.mjs` tests the service against a fake Hugging Face and a fake `llama-server`.
+
+## Build a game for the platform
+
+A game needs one call. Include the SDK and ask for words:
+
+```html
+<script src="http://127.0.0.1:7717/sdk/cartridge.js"></script>
+<script type="module">
+  const line = await cartridge.chat([{role: "user", content: "Greet the hero."}]);
+  const mood = await cartridge.json([{role: "user", content: "How does the innkeeper feel?"}],
+                                    {type: "object", properties: {mood: {type: "string", enum: ["warm", "wary"]}}});
+  for await (const piece of cartridge.stream([{role: "user", content: "Describe the cave."}])) print(piece);
+</script>
+```
+
+- **No key, no account, no bill.** The words come from whatever model the player is running on their own machine.
+- **The same code runs everywhere.** On your dev server (any `localhost` port) it talks to the desktop app. Uploaded to Cartridge Zone, the platform has already provided `cartridge` and the SDK steps aside; there the game also gets medals, scores, saves and voices.
+- **Not a web game?** The desktop app speaks the OpenAI chat API at `http://127.0.0.1:7717/v1`, so any OpenAI client works with that base URL and any key. For engines where building JSON is a chore there is `POST /ask` with `{"prompt": "..."}`, which answers `{"text": "..."}`; add a `"schema"` and you also get `"data"`.
+- Requests are answered one at a time, in order, so a game never has to manage the GPU.
+
 ## Development
 
 - `src/rules.js`: all game rules (pure functions)
@@ -41,6 +80,9 @@ The **Console** page (`#console`) is where a player chooses what runs on their G
 - `src/voice.js`: spoken lines (Kokoro or the browser's offline voices)
 - `src/wizard.js`: the cart wizard
 - `src/club.js`: coins, the shop, the daily challenge, favourites and challenge links
+- `src/station.js`: the page's side of the desktop app (finding it, pairing, the Console panel)
+- `desktop/station.mjs`, `desktop/catalog.mjs`: the desktop app's local service and its model list; `desktop/main.cjs`: the Electron window
+- `sdk/cartridge.js`: the game SDK
 - `src/carts.js`: the four built-in games and the editor templates, in the same v3 format players use
 - `src/format.js`: cart format v3 sanitising and validation, shared with the shelf Action
 - `src/editor.js`: the cart maker, health check and test bench
@@ -54,6 +96,7 @@ The **Console** page (`#console`) is where a player chooses what runs on their G
 - `python3 build.py index.html`: assembles the single-file page. Work that hasn't been playtested on a real GPU is built to `dev.html` first (`python3 build.py dev.html`, served at `/dev.html`) and promoted to `index.html` afterwards.
 - `node test/unit.js`, `node test/sim.js`, and `node test/mc.js`: unit tests, scripted players, and Monte Carlo balance checks
 - `node test/platform.js`: the model catalog, reasoning-text filters, daily picks, streaks, coins and wizard drafts
+- `node test/station.mjs`: the desktop service (permissions, pairing, downloads, running a model, the game endpoints)
 - `?dev` in the URL exposes `window.CZ` for scripted playtests against a real model. `CZ.fake(engine, tier, modelKey)` swaps in a scripted engine so the real code paths can be tested without a GPU.
 
 ## Make a cart (no code)
