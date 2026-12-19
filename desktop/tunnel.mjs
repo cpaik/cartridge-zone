@@ -25,9 +25,9 @@ export function findTunnel(dirs, platform = process.platform){
   for (const dir of dirs.filter(Boolean)){ const bin = path.join(dir, tunnelName(platform)); if (fs.existsSync(bin)) return {bin, dir}; }
   return null;
 }
-export async function fetchTunnel(dest, {platform = process.platform, arch = process.arch, base = process.env.CZ_TUNNEL_BASE || TUNNEL.base, pin = TUNNEL, onProgress, signal} = {}){
+export async function fetchTunnel(dest, {platform = process.platform, arch = process.arch, base = process.env.IGLOO_TUNNEL_BASE || TUNNEL.base, pin = TUNNEL, onProgress, signal} = {}){
   const b = pin.builds[`${platform}-${arch}`];
-  if (!b) throw new Error(`There is no ready-made WireGuard helper for ${platform} ${arch}. Install wireproxy yourself and set CZ_WIREPROXY to its path.`);
+  if (!b) throw new Error(`There is no ready-made WireGuard helper for ${platform} ${arch}. Install wireproxy yourself and set IGLOO_WIREPROXY to its path.`);
   return fetchRelease(dest, {url: `${base}/${pin.tag}/${b.file}`, file: b.file, sha256: b.sha256, keep: name => name === tunnelName(platform) || /^LICENSE/i.test(name), must: tunnelName(platform),
     what: `the WireGuard helper (wireproxy ${pin.tag})`, meta: {tag: pin.tag}, onProgress, signal});
 }

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Cartridge Zone</title>
+<title>Igloo</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bungee&family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@500;600;700&display=swap" rel="stylesheet">
 <style>
@@ -336,7 +336,7 @@ body.app #stBar{display:flex;gap:16px;align-items:center;order:3;flex:none}
 <body>
 <div class="demo" id="demoBar" hidden><span id="demoTxt">Demo mode: scripted replies, no model. Remove <code>?mock</code> from the address to use the real in-browser runtime.</span> <button id="dlBtn" hidden>Download the playable version</button></div>
 <header><div class="wrap hd">
-  <a class="logo" href="#portal">CARTRIDGE<b>.</b>ZONE</a>
+  <a class="logo" href="#portal">IGLOO<b>.</b></a>
   <nav id="nav">
     <a href="#portal" data-r="portal" data-app="Store">Front page</a>
     <a href="#yours" data-r="yours" data-app="Library">Your carts</a>
@@ -457,7 +457,7 @@ body.app #stBar{display:flex;gap:16px;align-items:center;order:3;flex:none}
       </form>
       <div class="fs docs">
         <h2 style="font-size:22px">How games talk to the model</h2>
-        <p>Inside Cartridge Zone, these work exactly like the OpenAI API, answered by the model on the player's own device:</p>
+        <p>Inside Igloo, these work exactly like the OpenAI API, answered by the model on the player's own device:</p>
         <ul><li><code>POST /v1/chat/completions</code> with messages, temperature, max_tokens, stop, seed</li><li><code>stream: true</code> server-sent events, like the real API</li><li><code>response_format: {type: "json_object", schema}</code> for structured output</li><li><code>GET /v1/models</code> lists the runtimes</li></ul>
         <p class="small">Players choose the model behind each runtime on their <a href="#console">Console</a> page. Reasoning models are told to answer directly, so your game never receives <code>&lt;think&gt;</code> text.</p>
         <h4>Plain fetch</h4>
@@ -471,23 +471,23 @@ body.app #stBar{display:flex;gap:16px;align-items:center;order:3;flex:none}
 const reply = (await res.json()).choices[0].message.content;</code></pre>
         <h4>The official OpenAI SDK</h4>
 <pre><code>import OpenAI from "https://esm.sh/openai";
-const ai = new OpenAI({ baseURL: "https://cartridge.local/v1",
+const ai = new OpenAI({ baseURL: "https://igloo.local/v1",
   apiKey: "local", dangerouslyAllowBrowser: true });
 const r = await ai.chat.completions.create({
   model: "pocket", messages: [{role: "user", content: "Hi"}] });</code></pre>
         <h4>The built-in helper</h4>
-<pre><code>const line = await cartridge.chat(messages, {max_tokens: 60});
-const data = await cartridge.json(messages, schema);
-const {label} = await cartridge.classify(input, ["fight","flee","talk"]);
-for await (const t of cartridge.stream(messages, {signal})) out.textContent += t;</code></pre>
+<pre><code>const line = await igloo.chat(messages, {max_tokens: 60});
+const data = await igloo.json(messages, schema);
+const {label} = await igloo.classify(input, ["fight","flee","talk"]);
+for await (const t of igloo.stream(messages, {signal})) out.textContent += t;</code></pre>
         <h4>Medals, scoreboards and saves</h4>
-<pre><code>const me = await cartridge.player();   // {name, level, avatar}
-await cartridge.unlockMedal("first-win",
+<pre><code>const me = await igloo.player();   // {name, level, avatar}
+await igloo.unlockMedal("first-win",
   {name: "First Win", desc: "Beat level 1", points: 10});
-await cartridge.postScore(4200);           // personal best
-await cartridge.save("slot1", {level: 3}); // up to 10 slots
-const progress = await cartridge.load("slot1");
-await cartridge.speak("Welcome back.",     // said aloud if the player
+await igloo.postScore(4200);           // personal best
+await igloo.save("slot1", {level: 3}); // up to 10 slots
+const progress = await igloo.load("slot1");
+await igloo.speak("Welcome back.",     // said aloud if the player
   {voice: "bm_george"});                   // has the voice chip on</code></pre>
         <p class="small">Medals count toward the player's level and show on their profile and your game's page. Points are 5, 10, 25, 50 or 100.</p>
         <h4>House rules</h4>
@@ -512,7 +512,7 @@ await cartridge.speak("Welcome back.",     // said aloud if the player
     <details class="insp" id="gInsp"><summary>Model inspector <span class="small" id="gInspCount"></span></summary><div class="row" style="margin:8px 0"><button type="button" class="ghost sm" id="gInspClear">Clear log</button></div><div id="gInspList"></div></details>
   </section>
 </main>
-<footer><div class="wrap">To run the real version: save the file, run <code>python3 -m http.server 8000</code> in its folder, then open <code>localhost:8000/cartridge-zone.html</code> in Chrome, Edge, or Safari 26+.<br>Prototype. Models run through <a href="https://github.com/mlc-ai/web-llm">WebLLM</a> on WebGPU; weights come from Hugging Face and are cached by your browser. Voices come from <a href="https://github.com/hexgrad/kokoro">Kokoro</a>. Ratings, plays, coins and your profile are stored only in this browser.</div></footer>
+<footer><div class="wrap">To run the real version: save the file, run <code>python3 -m http.server 8000</code> in its folder, then open <code>localhost:8000/igloo.html</code> in Chrome, Edge, or Safari 26+.<br>Prototype. Models run through <a href="https://github.com/mlc-ai/web-llm">WebLLM</a> on WebGPU; weights come from Hugging Face and are cached by your browser. Voices come from <a href="https://github.com/hexgrad/kokoro">Kokoro</a>. Ratings, plays, coins and your profile are stored only in this browser.</div></footer>
 
 <div class="end" id="end" role="dialog" aria-modal="true" aria-labelledby="endT"><div class="endc" id="endc">
   <div class="kick" id="endK"></div><div class="big" id="endT"></div><p class="lede" id="endP" style="margin:0"></p>
@@ -525,9 +525,9 @@ await cartridge.speak("Welcome back.",     // said aloud if the player
 <div class="dlg" id="onb" hidden role="dialog" aria-modal="true"><div class="panel onbp" id="onbBody"></div></div>
 <div class="dlg" id="shareDlg" hidden role="dialog" aria-modal="true" aria-labelledby="shareDlgT"><div class="panel"><h4 id="shareDlgT">Copy this link</h4><textarea id="shareDlgIn" rows="4" readonly style="font:12px/1.4 ui-monospace,Menlo,monospace"></textarea><div class="row" style="margin-top:8px"><button type="button" class="sm" id="shareDlgClose">Done</button></div></div></div>
 <div class="dlg" id="cacheDlg" hidden role="dialog" aria-modal="true" aria-labelledby="cacheDlgT"><div class="panel" style="display:grid;gap:10px"><h4 id="cacheDlgT" style="margin:0">Model storage &amp; cache</h4><div id="cacheBody"></div><div class="row"><button type="button" class="sm" id="cacheClose">Done</button></div></div></div>
-<div class="dlg" id="localDlg" hidden role="dialog" aria-modal="true" aria-labelledby="localDlgT"><div class="panel" style="display:grid;gap:10px"><h4 id="localDlgT" style="margin:0">Local OpenAI-compatible server</h4><p class="small" style="margin:0">Point Cartridge Zone at Ollama (<code>http://localhost:11434/v1</code>) or LM Studio (<code>http://localhost:1234/v1</code>). Works even without WebGPU. Enable CORS on your server (e.g. <code>OLLAMA_ORIGINS=*</code>).</p><div><label for="locUrl">Base URL</label><input id="locUrl" placeholder="http://localhost:11434/v1"></div><div><label for="locModel">Model name (leave blank to auto-pick)</label><input id="locModel" placeholder="llama3.2"></div><div><label for="locKey">API key (optional)</label><input id="locKey" type="password" placeholder="Optional"></div><div class="small" id="locStatus"></div><div class="row"><button type="button" class="ghost sm" id="locTest">Test &amp; list models</button><button type="button" class="go sm" id="locSave">Save &amp; connect</button><button type="button" class="sm" id="locClose">Cancel</button></div></div></div>
+<div class="dlg" id="localDlg" hidden role="dialog" aria-modal="true" aria-labelledby="localDlgT"><div class="panel" style="display:grid;gap:10px"><h4 id="localDlgT" style="margin:0">Local OpenAI-compatible server</h4><p class="small" style="margin:0">Point Igloo at Ollama (<code>http://localhost:11434/v1</code>) or LM Studio (<code>http://localhost:1234/v1</code>). Works even without WebGPU. Enable CORS on your server (e.g. <code>OLLAMA_ORIGINS=*</code>).</p><div><label for="locUrl">Base URL</label><input id="locUrl" placeholder="http://localhost:11434/v1"></div><div><label for="locModel">Model name (leave blank to auto-pick)</label><input id="locModel" placeholder="llama3.2"></div><div><label for="locKey">API key (optional)</label><input id="locKey" type="password" placeholder="Optional"></div><div class="small" id="locStatus"></div><div class="row"><button type="button" class="ghost sm" id="locTest">Test &amp; list models</button><button type="button" class="go sm" id="locSave">Save &amp; connect</button><button type="button" class="sm" id="locClose">Cancel</button></div></div></div>
 <div class="dlg setup" id="setupDlg" hidden role="dialog" aria-modal="true" aria-labelledby="setupT"><div class="setupc" id="setupBody"></div></div>
-<div class="dlg" id="pairDlg" hidden role="dialog" aria-modal="true" aria-labelledby="pairT"><form class="panel" id="pairForm" style="display:grid;gap:10px"><h4 id="pairT" style="margin:0">Pair with your computer</h4><p class="small" id="pairP" style="margin:0">On your computer, open Cartridge Zone, go to <b>Console</b> and press <b>Pair a device</b>. Type the six digits it shows.</p><label>Code<input id="pairCode" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123456" style="font:700 28px/1.2 ui-monospace,Menlo,monospace;letter-spacing:.2em;text-align:center"></label><label>Name for this device<input id="pairName" maxlength="40"></label><p class="small" id="pairStatus" role="status" style="margin:0;min-height:1.3em"></p><div class="row"><button type="submit" class="go sm" id="pairGo">Pair</button><button type="button" class="ghost sm" id="pairClose">Not now</button></div></form></div>
+<div class="dlg" id="pairDlg" hidden role="dialog" aria-modal="true" aria-labelledby="pairT"><form class="panel" id="pairForm" style="display:grid;gap:10px"><h4 id="pairT" style="margin:0">Pair with your computer</h4><p class="small" id="pairP" style="margin:0">On your computer, open Igloo, go to <b>Console</b> and press <b>Pair a device</b>. Type the six digits it shows.</p><label>Code<input id="pairCode" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123456" style="font:700 28px/1.2 ui-monospace,Menlo,monospace;letter-spacing:.2em;text-align:center"></label><label>Name for this device<input id="pairName" maxlength="40"></label><p class="small" id="pairStatus" role="status" style="margin:0;min-height:1.3em"></p><div class="row"><button type="submit" class="go sm" id="pairGo">Pair</button><button type="button" class="ghost sm" id="pairClose">Not now</button></div></form></div>
 <div class="dlg" id="confirmDlg" hidden role="dialog" aria-modal="true" aria-labelledby="confirmT"><div class="panel" style="display:grid;gap:12px"><h4 id="confirmT" style="margin:0">Confirm</h4><p class="small" id="confirmP" style="margin:0"></p><div class="row"><button type="button" class="go sm" id="confirmOk">Restore profile</button><button type="button" class="ghost sm" id="confirmNo">Cancel</button></div></div></div>
 
 <script type="module" id="app">
@@ -1484,7 +1484,7 @@ const SFX = (() => {
 /* ---------- runtimes ----------
    A tier (pocket, desk, tower) is what carts ask for; the model filling that tier is the player's choice (src/models.js).
    "local" is the other thing the runtime selector can hold: the player's own OpenAI-compatible server (Ollama, LM Studio,
-   or the Cartridge Zone desktop app). Whatever runs there counts as Tower. */
+   or the Igloo desktop app). Whatever runs there counts as Tower. */
 const ORDER = [...TIER_ORDER, "local"];
 const S = {gpu:null, f16:true, engine:null, lib:null, appConfig:null, loaded:null, loadedModel:null, loading:false, cachedM:{}, busy:false, checked:false, lastTps:0, localModel:""};
 const isLocalRt = k => k === "local";
@@ -2115,7 +2115,7 @@ async function probe1(){
 let dl = null;
 (window.claude?.use ? Promise.resolve(window.claude.use("downloads")).catch(() => null) : Promise.resolve(null)).then(d => { dl = d; showDl(); });
 function showDl(){ $("#dlBtn").hidden = !(dl && PREVIEW); }
-$("#dlBtn").onclick = async () => { try { await dl.save({filename:"cartridge-zone.html", data:SRC}); toast("Saved. Serve it locally and open in Chrome"); } catch (e) { if (e?.code === "declined") return; if (e?.code === "rate_limited") return toast("One moment, then try again"); $("#dlBtn").hidden = true; toast("Downloads aren't available here"); } };
+$("#dlBtn").onclick = async () => { try { await dl.save({filename:"igloo.html", data:SRC}); toast("Saved. Serve it locally and open in Chrome"); } catch (e) { if (e?.code === "declined") return; if (e?.code === "rate_limited") return toast("One moment, then try again"); $("#dlBtn").hidden = true; toast("Downloads aren't available here"); } };
 
 
 /* ---------- cart maker ---------- */
@@ -2457,7 +2457,7 @@ function importText(t){ try { const c = sanitizeV3(JSON.parse(t)); openEditor(c)
 $("#eImport").onclick = () => importText($("#eJson").value);
 $("#eFile").onchange = async e => { const f = e.target.files[0]; if (f) importText(await f.text()); e.target.value = ""; };
 
-const BUNDLED_GAMES = [{"id": "zoltar", "title": "Zoltar's Last Fortune", "author": "Cartridge Zone", "genre": "roleplay", "blurb": "An example uploaded game. Ask the old arcade machine a question; it streams a prophecy and prints a lucky card using JSON mode.", "colors": ["#3a1530", "#c9a227", "#ffe9a8"], "motif": "disk", "html": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Zoltar's Last Fortune<\/title>\n<style>\n  /* An example uploaded game. It only uses the standard OpenAI API shape: POST /v1/chat/completions. */\n  :root{--brass:#c9a227;--ruby:#8b1e3f;--ink:#f6ecd2}\n  *{box-sizing:border-box}\n  body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 50% 0%,#3a1530,#0e0610 70%);color:var(--ink);font:17px/1.5 Georgia,serif;display:grid;place-items:center;padding:18px}\n  .cab{width:min(560px,100%);background:linear-gradient(#5a1a2e,#2a0b18);border:6px solid var(--brass);border-radius:28px 28px 10px 10px;box-shadow:0 0 0 3px #000,0 30px 60px #000a,inset 0 0 40px #0008;padding:20px;display:grid;gap:14px}\n  .marquee{text-align:center;font:700 26px/1.1 Georgia,serif;letter-spacing:.08em;color:#ffe9a8;text-shadow:0 0 12px #ffb300,0 0 2px #000}\n  .glass{background:radial-gradient(circle at 50% 40%,#2e1a3f,#0b0710 75%);border:4px solid var(--brass);border-radius:16px;min-height:200px;padding:18px;display:grid;gap:10px;align-content:center;text-align:center}\n  .eye{font-size:40px;filter:drop-shadow(0 0 10px #a0f)}\n  .fortune{font-style:italic;font-size:19px;min-height:3em;white-space:pre-wrap}\n  .card{display:none;margin:0 auto;background:var(--ink);color:#2a0b18;border-radius:8px;padding:10px 16px;font:15px/1.4 Georgia,serif;border:2px dashed var(--ruby);max-width:320px}\n  .card.on{display:block}\n  form{display:flex;gap:8px}\n  input{flex:1;min-width:0;font:inherit;padding:10px 12px;border-radius:8px;border:2px solid var(--brass);background:#1a0a12;color:var(--ink)}\n  button{font:700 16px Georgia,serif;padding:10px 16px;border-radius:8px;border:0;background:linear-gradient(#ffd76a,var(--brass));color:#2a0b18;cursor:pointer;box-shadow:0 3px 0 #6b4f0f}\n  button:disabled{opacity:.5;cursor:wait}\n  .small{font-size:13px;opacity:.75;text-align:center}\n<\/style>\n<\/head>\n<body>\n<div class=\"cab\">\n  <div class=\"marquee\">ZOLTAR SPEAKS<\/div>\n  <div class=\"glass\"><div class=\"eye\" aria-hidden=\"true\">\u25c9<\/div><div class=\"fortune\" id=\"fortune\">Ask Zoltar a question, then insert a coin.<\/div><div class=\"card\" id=\"card\"><\/div><\/div>\n  <form id=\"f\"><input id=\"q\" placeholder=\"Will I find love? Should I quit my job?\" aria-label=\"Your question\" maxlength=\"160\"><button id=\"go\">Insert coin<\/button><\/form>\n  <div class=\"small\" id=\"status\">Runs on the model in your own browser. Nothing leaves this machine.<\/div>\n<\/div>\n<script>\n// 1. Streaming: a plain fetch to the OpenAI chat endpoint, read as server-sent events.\nasync function streamFortune(question, onText){\n  const res = await fetch(\"/v1/chat/completions\", {\n    method: \"POST\",\n    headers: {\"Content-Type\": \"application/json\"},\n    body: JSON.stringify({\n      stream: true, temperature: 0.9, max_tokens: 150,\n      messages: [\n        {role: \"system\", content: \"You are Zoltar, an ancient fortune-telling machine at a seaside arcade. Speak in grand, mysterious, slightly funny prophecy. Two or three short sentences, under 60 words. Never break character.\"},\n        {role: \"user\", content: \"My question for Zoltar: \" + question}\n      ]\n    })\n  });\n  const reader = res.body.getReader(), dec = new TextDecoder(); let buf = \"\";\n  while (true){\n    const {value, done} = await reader.read(); if (done) break;\n    buf += dec.decode(value, {stream: true});\n    const events = buf.split(\"\\n\\n\"); buf = events.pop();\n    for (const ev of events){\n      const data = ev.replace(/^data: /, \"\");\n      if (data === \"[DONE]\") return;\n      const delta = JSON.parse(data).choices?.[0]?.delta?.content;\n      if (delta) onText(delta);\n    }\n  }\n}\n// 2. JSON mode: ask for structured output with a schema.\nasync function luckyCard(question){\n  const res = await fetch(\"/v1/chat/completions\", {\n    method: \"POST\",\n    body: JSON.stringify({\n      temperature: 0.8, max_tokens: 80,\n      response_format: {type: \"json_object\", schema: {type: \"object\", properties: {lucky_number: {type: \"integer\"}, lucky_color: {type: \"string\"}, avoid: {type: \"string\"}}, required: [\"lucky_number\", \"lucky_color\", \"avoid\"]}},\n      messages: [{role: \"system\", content: \"You are Zoltar. Answer in JSON.\"}, {role: \"user\", content: \"Give a lucky number, a lucky color and one thing to avoid for someone who asked: \" + question}]\n    })\n  });\n  return JSON.parse((await res.json()).choices[0].message.content);\n}\ndocument.getElementById(\"f\").onsubmit = async e => {\n  e.preventDefault();\n  const q = document.getElementById(\"q\").value.trim() || \"What does my future hold?\";\n  const out = document.getElementById(\"fortune\"), card = document.getElementById(\"card\"), go = document.getElementById(\"go\");\n  go.disabled = true; card.classList.remove(\"on\"); out.textContent = \"\"; document.getElementById(\"status\").textContent = \"Zoltar is consulting the fog\u2026\";\n  try {\n    await streamFortune(q, t => out.textContent += t);\n    // If the player has the voice chip on, Zoltar says it out loud (optional; ignored elsewhere).\n    if (window.cartridge && cartridge.speak) cartridge.speak(out.textContent, {voice: \"bm_george\", speed: 0.9});\n    const c = await luckyCard(q);\n    card.textContent = `Lucky number ${c.lucky_number} \u00b7 Lucky color ${c.lucky_color} \u00b7 Avoid: ${c.avoid}`; card.classList.add(\"on\");\n    // 3. Platform extras: medals, a scoreboard and a save slot (optional; they do nothing outside Cartridge Zone)\n    if (window.cartridge){\n      const count = ((await cartridge.load(\"fortunes\")) || 0) + 1;\n      await cartridge.save(\"fortunes\", count);\n      await cartridge.postScore(count, \"fortunes\");\n      await cartridge.unlockMedal(\"seeker\", {name: \"Seeker\", desc: \"Ask Zoltar a question.\", points: 5});\n      if (count >= 5) await cartridge.unlockMedal(\"regular\", {name: \"Regular\", desc: \"Hear five fortunes.\", points: 10});\n      if (/love/i.test(q)) await cartridge.unlockMedal(\"romantic\", {name: \"Hopeless Romantic\", desc: \"Ask Zoltar about love.\", points: 5});\n      document.getElementById(\"status\").textContent = `Fortunes told to you: ${count}. Runs on the model in your own browser.`;\n    } else document.getElementById(\"status\").textContent = \"Runs on the model in your own browser. Nothing leaves this machine.\";\n  } catch (err) { out.textContent = \"The machine sputters. (\" + err.message + \")\"; }\n  go.disabled = false;\n};\n<\/script>\n<\/body>\n<\/html>\n"}, {"id": "starter", "title": "Starter template", "author": "Cartridge Zone", "genre": "roleplay", "blurb": "The smallest possible game: a chat with an innkeeper, in about 30 lines. Copy it and make it yours.", "colors": ["#16171b", "#ff5b1f", "#b6f23a"], "motif": "disk", "hidden": true, "html": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>My Cartridge Zone game<\/title>\n<style>\n  body{margin:0;min-height:100vh;display:grid;place-items:center;background:#16171b;color:#efede6;font:17px/1.5 system-ui,sans-serif;padding:20px}\n  main{width:min(520px,100%);display:grid;gap:12px}\n  #log{min-height:200px;background:#212329;border-radius:10px;padding:14px;white-space:pre-wrap}\n  form{display:flex;gap:8px} input{flex:1;font:inherit;padding:10px;border-radius:8px;border:1px solid #444;background:#111;color:inherit}\n  button{font:inherit;padding:10px 16px;border-radius:8px;border:0;background:#ff5b1f;color:#1a0d05;font-weight:700}\n<\/style>\n<\/head>\n<body>\n<main>\n  <h1>My game<\/h1>\n  <div id=\"log\">Say something to start.<\/div>\n  <form id=\"f\"><input id=\"say\" placeholder=\"Type here\" aria-label=\"Your move\"><button>Send<\/button><\/form>\n<\/main>\n<script>\n// Your game can call the standard OpenAI chat API. Cartridge Zone answers it with the model\n// running on the player's own GPU. No API key, no server, and no network access from the game.\nconst history = [{role: \"system\", content: \"You are a friendly innkeeper in a fantasy tavern. Reply in one or two sentences.\"}];\ndocument.getElementById(\"f\").onsubmit = async e => {\n  e.preventDefault();\n  const text = document.getElementById(\"say\").value.trim(); if (!text) return;\n  document.getElementById(\"say\").value = \"\";\n  history.push({role: \"user\", content: text});\n  const res = await fetch(\"/v1/chat/completions\", {method: \"POST\", body: JSON.stringify({messages: history, max_tokens: 80})});\n  const reply = (await res.json()).choices[0].message.content;\n  history.push({role: \"assistant\", content: reply});\n  document.getElementById(\"log\").textContent += \"\\n\\nYou: \" + text + \"\\nInnkeeper: \" + reply;\n};\n// Tips: keep game logic (scores, dice, inventory) in your own code and let the model write the words.\n// Small in-browser models are good at short in-character lines and bad at keeping score.\n<\/script>\n<\/body>\n<\/html>\n"}];
+const BUNDLED_GAMES = [{"id": "zoltar", "title": "Zoltar's Last Fortune", "author": "Igloo", "genre": "roleplay", "blurb": "An example uploaded game. Ask the old arcade machine a question; it streams a prophecy and prints a lucky card using JSON mode.", "colors": ["#3a1530", "#c9a227", "#ffe9a8"], "motif": "disk", "html": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Zoltar's Last Fortune<\/title>\n<style>\n  /* An example uploaded game. It only uses the standard OpenAI API shape: POST /v1/chat/completions. */\n  :root{--brass:#c9a227;--ruby:#8b1e3f;--ink:#f6ecd2}\n  *{box-sizing:border-box}\n  body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 50% 0%,#3a1530,#0e0610 70%);color:var(--ink);font:17px/1.5 Georgia,serif;display:grid;place-items:center;padding:18px}\n  .cab{width:min(560px,100%);background:linear-gradient(#5a1a2e,#2a0b18);border:6px solid var(--brass);border-radius:28px 28px 10px 10px;box-shadow:0 0 0 3px #000,0 30px 60px #000a,inset 0 0 40px #0008;padding:20px;display:grid;gap:14px}\n  .marquee{text-align:center;font:700 26px/1.1 Georgia,serif;letter-spacing:.08em;color:#ffe9a8;text-shadow:0 0 12px #ffb300,0 0 2px #000}\n  .glass{background:radial-gradient(circle at 50% 40%,#2e1a3f,#0b0710 75%);border:4px solid var(--brass);border-radius:16px;min-height:200px;padding:18px;display:grid;gap:10px;align-content:center;text-align:center}\n  .eye{font-size:40px;filter:drop-shadow(0 0 10px #a0f)}\n  .fortune{font-style:italic;font-size:19px;min-height:3em;white-space:pre-wrap}\n  .card{display:none;margin:0 auto;background:var(--ink);color:#2a0b18;border-radius:8px;padding:10px 16px;font:15px/1.4 Georgia,serif;border:2px dashed var(--ruby);max-width:320px}\n  .card.on{display:block}\n  form{display:flex;gap:8px}\n  input{flex:1;min-width:0;font:inherit;padding:10px 12px;border-radius:8px;border:2px solid var(--brass);background:#1a0a12;color:var(--ink)}\n  button{font:700 16px Georgia,serif;padding:10px 16px;border-radius:8px;border:0;background:linear-gradient(#ffd76a,var(--brass));color:#2a0b18;cursor:pointer;box-shadow:0 3px 0 #6b4f0f}\n  button:disabled{opacity:.5;cursor:wait}\n  .small{font-size:13px;opacity:.75;text-align:center}\n<\/style>\n<\/head>\n<body>\n<div class=\"cab\">\n  <div class=\"marquee\">ZOLTAR SPEAKS<\/div>\n  <div class=\"glass\"><div class=\"eye\" aria-hidden=\"true\">\u25c9<\/div><div class=\"fortune\" id=\"fortune\">Ask Zoltar a question, then insert a coin.<\/div><div class=\"card\" id=\"card\"><\/div><\/div>\n  <form id=\"f\"><input id=\"q\" placeholder=\"Will I find love? Should I quit my job?\" aria-label=\"Your question\" maxlength=\"160\"><button id=\"go\">Insert coin<\/button><\/form>\n  <div class=\"small\" id=\"status\">Runs on the model in your own browser. Nothing leaves this machine.<\/div>\n<\/div>\n<script>\n// 1. Streaming: a plain fetch to the OpenAI chat endpoint, read as server-sent events.\nasync function streamFortune(question, onText){\n  const res = await fetch(\"/v1/chat/completions\", {\n    method: \"POST\",\n    headers: {\"Content-Type\": \"application/json\"},\n    body: JSON.stringify({\n      stream: true, temperature: 0.9, max_tokens: 150,\n      messages: [\n        {role: \"system\", content: \"You are Zoltar, an ancient fortune-telling machine at a seaside arcade. Speak in grand, mysterious, slightly funny prophecy. Two or three short sentences, under 60 words. Never break character.\"},\n        {role: \"user\", content: \"My question for Zoltar: \" + question}\n      ]\n    })\n  });\n  const reader = res.body.getReader(), dec = new TextDecoder(); let buf = \"\";\n  while (true){\n    const {value, done} = await reader.read(); if (done) break;\n    buf += dec.decode(value, {stream: true});\n    const events = buf.split(\"\\n\\n\"); buf = events.pop();\n    for (const ev of events){\n      const data = ev.replace(/^data: /, \"\");\n      if (data === \"[DONE]\") return;\n      const delta = JSON.parse(data).choices?.[0]?.delta?.content;\n      if (delta) onText(delta);\n    }\n  }\n}\n// 2. JSON mode: ask for structured output with a schema.\nasync function luckyCard(question){\n  const res = await fetch(\"/v1/chat/completions\", {\n    method: \"POST\",\n    body: JSON.stringify({\n      temperature: 0.8, max_tokens: 80,\n      response_format: {type: \"json_object\", schema: {type: \"object\", properties: {lucky_number: {type: \"integer\"}, lucky_color: {type: \"string\"}, avoid: {type: \"string\"}}, required: [\"lucky_number\", \"lucky_color\", \"avoid\"]}},\n      messages: [{role: \"system\", content: \"You are Zoltar. Answer in JSON.\"}, {role: \"user\", content: \"Give a lucky number, a lucky color and one thing to avoid for someone who asked: \" + question}]\n    })\n  });\n  return JSON.parse((await res.json()).choices[0].message.content);\n}\n// The platform's extras, when the game runs inside it. (Older builds of the platform call it `cartridge`.)\nconst extras = window.igloo || window.cartridge;\ndocument.getElementById(\"f\").onsubmit = async e => {\n  e.preventDefault();\n  const q = document.getElementById(\"q\").value.trim() || \"What does my future hold?\";\n  const out = document.getElementById(\"fortune\"), card = document.getElementById(\"card\"), go = document.getElementById(\"go\");\n  go.disabled = true; card.classList.remove(\"on\"); out.textContent = \"\"; document.getElementById(\"status\").textContent = \"Zoltar is consulting the fog\u2026\";\n  try {\n    await streamFortune(q, t => out.textContent += t);\n    // If the player has the voice chip on, Zoltar says it out loud (optional; ignored elsewhere).\n    if (extras && extras.speak) extras.speak(out.textContent, {voice: \"bm_george\", speed: 0.9});\n    const c = await luckyCard(q);\n    card.textContent = `Lucky number ${c.lucky_number} \u00b7 Lucky color ${c.lucky_color} \u00b7 Avoid: ${c.avoid}`; card.classList.add(\"on\");\n    // 3. Platform extras: medals, a scoreboard and a save slot (optional; they do nothing outside Igloo)\n    if (extras){\n      const count = ((await extras.load(\"fortunes\")) || 0) + 1;\n      await extras.save(\"fortunes\", count);\n      await extras.postScore(count, \"fortunes\");\n      await extras.unlockMedal(\"seeker\", {name: \"Seeker\", desc: \"Ask Zoltar a question.\", points: 5});\n      if (count >= 5) await extras.unlockMedal(\"regular\", {name: \"Regular\", desc: \"Hear five fortunes.\", points: 10});\n      if (/love/i.test(q)) await extras.unlockMedal(\"romantic\", {name: \"Hopeless Romantic\", desc: \"Ask Zoltar about love.\", points: 5});\n      document.getElementById(\"status\").textContent = `Fortunes told to you: ${count}. Runs on the model in your own browser.`;\n    } else document.getElementById(\"status\").textContent = \"Runs on the model in your own browser. Nothing leaves this machine.\";\n  } catch (err) { out.textContent = \"The machine sputters. (\" + err.message + \")\"; }\n  go.disabled = false;\n};\n<\/script>\n<\/body>\n<\/html>\n"}, {"id": "starter", "title": "Starter template", "author": "Igloo", "genre": "roleplay", "blurb": "The smallest possible game: a chat with an innkeeper, in about 30 lines. Copy it and make it yours.", "colors": ["#16171b", "#ff5b1f", "#b6f23a"], "motif": "disk", "hidden": true, "html": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>My Igloo game<\/title>\n<style>\n  body{margin:0;min-height:100vh;display:grid;place-items:center;background:#16171b;color:#efede6;font:17px/1.5 system-ui,sans-serif;padding:20px}\n  main{width:min(520px,100%);display:grid;gap:12px}\n  #log{min-height:200px;background:#212329;border-radius:10px;padding:14px;white-space:pre-wrap}\n  form{display:flex;gap:8px} input{flex:1;font:inherit;padding:10px;border-radius:8px;border:1px solid #444;background:#111;color:inherit}\n  button{font:inherit;padding:10px 16px;border-radius:8px;border:0;background:#ff5b1f;color:#1a0d05;font-weight:700}\n<\/style>\n<\/head>\n<body>\n<main>\n  <h1>My game<\/h1>\n  <div id=\"log\">Say something to start.<\/div>\n  <form id=\"f\"><input id=\"say\" placeholder=\"Type here\" aria-label=\"Your move\"><button>Send<\/button><\/form>\n<\/main>\n<script>\n// Your game can call the standard OpenAI chat API. Igloo answers it with the model\n// running on the player's own GPU. No API key, no server, and no network access from the game.\nconst history = [{role: \"system\", content: \"You are a friendly innkeeper in a fantasy tavern. Reply in one or two sentences.\"}];\ndocument.getElementById(\"f\").onsubmit = async e => {\n  e.preventDefault();\n  const text = document.getElementById(\"say\").value.trim(); if (!text) return;\n  document.getElementById(\"say\").value = \"\";\n  history.push({role: \"user\", content: text});\n  const res = await fetch(\"/v1/chat/completions\", {method: \"POST\", body: JSON.stringify({messages: history, max_tokens: 80})});\n  const reply = (await res.json()).choices[0].message.content;\n  history.push({role: \"assistant\", content: reply});\n  document.getElementById(\"log\").textContent += \"\\n\\nYou: \" + text + \"\\nInnkeeper: \" + reply;\n};\n// Tips: keep game logic (scores, dice, inventory) in your own code and let the model write the words.\n// Small in-browser models are good at short in-character lines and bad at keeping score.\n<\/script>\n<\/body>\n<\/html>\n"}];
 
 /* ---------- uploaded games: any HTML game, talking to the local model through an OpenAI-compatible API ---------- */
 const CDN_RE = /https:\/\/(cdn\.jsdelivr\.net|unpkg\.com|esm\.sh|cdnjs\.cloudflare\.com|fonts\.googleapis\.com)\//i;
@@ -2468,7 +2468,7 @@ const gameUsesCdn = html => CDN_RE.test(String(html || ""));
 
 /* Runs inside the game's frame. Answers fetch() calls to the OpenAI API path from the player's in-browser model. */
 const SHIM = `(() => {
-  const BASE = [/^https?:\\/\\/api\\.openai\\.com\\/v1\\//, /^https?:\\/\\/cartridge\\.local\\/v1\\//, /^\\/?v1\\//];
+  const BASE = [/^https?:\\/\\/api\\.openai\\.com\\/v1\\//, /^https?:\\/\\/(igloo|cartridge)\\.local\\/v1\\//, /^\\/?v1\\//];
   const pending = new Map(); let n = 0;
   addEventListener("message", e => { if (e.source !== parent) return; const m = e.data; if (!m || m.cz !== 1 || !pending.has(m.id)) return; pending.get(m.id)(m); });
   const call = (path, body, onChunk, signal) => {
@@ -2504,7 +2504,7 @@ const SHIM = `(() => {
     try { return json(await call("chat", body, null, init.signal)); } catch (e) { return json({error:{message:e.message}}, e.status || 500); }
   };
   const api = {
-    baseURL: "https://cartridge.local/v1",
+    baseURL: "https://igloo.local/v1",
     async chat(messages, opts = {}){ const {signal, ...rest} = opts; const r = await fetch("/v1/chat/completions", {method:"POST", signal, body:JSON.stringify({messages, ...rest})}); const j = await r.json(); if (j.error) throw new Error(j.error.message); return j.choices[0].message.content; },
     async json(messages, schema, opts = {}){
       const {signal, ...rest} = opts;
@@ -2538,7 +2538,8 @@ const SHIM = `(() => {
     speak: (text, opts = {}) => call("speak", {text, ...opts}),
     voices: () => call("voices")
   };
-  Object.defineProperty(window, "cartridge", {value:Object.freeze(api), writable:false, configurable:false});
+  const frozen = Object.freeze(api);
+  for (const name of ["igloo", "cartridge"]) Object.defineProperty(window, name, {value:frozen, writable:false, configurable:false});   // "cartridge" is the older name; carts already published use it
 })();`;
 
 /* Inject CSP + SHIM before any script or comment can execute or confuse tag matching. */
@@ -2644,7 +2645,7 @@ function renderInspector(){
   </details>`).join("") : `<p class="small">No model calls yet. Interact with the game to inspect prompts, responses, latency and errors.</p>`;
 }
 async function bridgeHandle(m, reply, sess){
-  if (m.path === "models") return reply("done", {object:"list", data:ORDER.map(k => ({id:k, object:"model", owned_by:"cartridge-zone", model:RT[k].model, ready:isRunning(k)}))});
+  if (m.path === "models") return reply("done", {object:"list", data:ORDER.map(k => ({id:k, object:"model", owned_by:"igloo", model:RT[k].model, ready:isRunning(k)}))});
   if (m.path === "info") return reply("done", {runtime:S.loaded, model:liveModel()?.name || null, provider:MOCK ? "demo" : S.loaded === "local" ? "local" : "webllm", voice:typeof voiceMode === "function" ? voiceMode() : "off", demo:MOCK, recommended:BR.game?.runtime || "pocket", cached:Object.fromEntries(TIER_ORDER.map(k => [k, isCached(k)]))});
   if (["player", "medal", "score", "save", "load"].includes(m.path)) return reply("done", gameApi(m.path, m.body || {}));
   if (m.path === "voices") return reply("done", {engine:voiceMode(), voices:VOICE_IDS});
@@ -2754,7 +2755,7 @@ function setDraft(html, name){
   const t = (html.match(/<title[^>]*>([^<]{1,80})<\/title>/i) || [])[1];
   DRAFT = {html}; $("#uHtml").value = html.length > 200000 ? "" : html; $("#uHtml").placeholder = html.length > 200000 ? `${name || "File"} loaded (${kb(new Blob([html]).size)}). Too large to show here.` : $("#uHtml").placeholder;
   if (t && !$("#uTitle").value) $("#uTitle").value = t.trim();
-  const usesApi = /v1\/chat\/completions|cartridge\.(chat|stream|json|classify)/.test(html);
+  const usesApi = /v1\/chat\/completions|(?:igloo|cartridge)\.(chat|stream|json|classify)/.test(html);
   const cdn = gameUsesCdn(html);
   $("#uStatus").textContent = `${name ? name + ": " : ""}${kb(new Blob([html]).size)} · ${usesApi ? "uses the model API" : "doesn't call the model API yet"} · ${cdn ? "loads CDN scripts" : "strict offline"}`;
 }
@@ -3151,7 +3152,7 @@ function renderInfo(id){
   const how = c ? (c.engine === "social" ? `A conversation. Talk to ${esc(c.character)} in your own words; the cart's rules turn what you say into meter changes, and the model plays the character.` : c.engine === "dice" ? `A d20 encounter with ${esc(c.dice.foe)}. Fight, talk, sneak, search, bribe or pay; real dice decide.` : `A haggle for a ${esc(c.barter.item)}. Get it for ${c.budget} ${esc(c.barter.cur)} or less.`) : "An uploaded HTML game, sandboxed, using the model on your GPU.";
   const playHref = c ? `#play-${esc(id)}` : `#game-${esc(id)}`;
   $("#infoBody").innerHTML = `<div class="ihero"><div class="iart">${art(c || {title:g.title, motif:g.motif || "disk", colors:g.colors})}</div><div class="itext">
-    <span class="kick">${esc(genreName(it.genre))}${it.author ? ` · by <a href="#by-${esc(it.login || it.author)}">${esc(it.author)}</a>` : it.community ? "" : " · Cartridge Zone"}</span>
+    <span class="kick">${esc(genreName(it.genre))}${it.author ? ` · by <a href="#by-${esc(it.login || it.author)}">${esc(it.author)}</a>` : it.community ? "" : " · Igloo"}</span>
     <h1>${esc(it.title)}</h1><p class="lede">${esc(it.blurb)}</p>
     ${tagsOf(it).length ? `<div class="row" style="gap:6px">${tagsOf(it).map(t => `<a class="tagb" href="#portal" data-gotag="${esc(t)}">#${esc(t)}</a>`).join("")}</div>` : ""}
     <div class="row">${DB.saves[id] ? `<a href="#continue-${esc(id)}"><button class="go" tabindex="-1">Continue (turn ${DB.saves[id].turn})</button></a><a href="${playHref}"><button class="ghost" tabindex="-1">New game</button></a>` : `<a href="${playHref}"><button class="go" tabindex="-1">Play</button></a>`}${c ? `<a href="#fork-${esc(id)}"><button class="ghost" tabindex="-1">Remix</button></a>` : ""}${favBtn(id)}</div>
@@ -3258,7 +3259,7 @@ function showOnboarding(step = 1){
   if (step === 2 && ST.on && ST.level !== "none") step = 3;   // the desktop app has already taken care of the model
   const p = PR(), k = recommendRuntime(); const o = $("#onb"); o.hidden = false;
   const steps = {
-    1:`<div class="kick">Welcome to Cartridge Zone</div><h2>Games that think, on your own GPU</h2><p class="lede">${ST.on ? "Every game here is played by an AI model running on your own computer." : "Every game here is played by a small AI model running in your browser."} Nothing you type leaves ${ST.on && ST.level !== "admin" ? "your home" : "this computer"}, and nobody pays a server bill.</p><div class="mehero">${avatarSVG(p.avatar, 72)}<div style="flex:1"><label for="onbName">What should we call you?</label><input id="onbName" maxlength="24" value="${esc(p.name)}" placeholder="Player name"><button type="button" class="ghost sm" id="onbRand" style="margin-top:8px">Shuffle avatar</button></div></div><div class="row"><button type="button" class="go" data-step="2">Next</button><button type="button" class="ghost" data-skip>Skip</button></div>`,
+    1:`<div class="kick">Welcome to Igloo</div><h2>Games that think, on your own GPU</h2><p class="lede">${ST.on ? "Every game here is played by an AI model running on your own computer." : "Every game here is played by a small AI model running in your browser."} Nothing you type leaves ${ST.on && ST.level !== "admin" ? "your home" : "this computer"}, and nobody pays a server bill.</p><div class="mehero">${avatarSVG(p.avatar, 72)}<div style="flex:1"><label for="onbName">What should we call you?</label><input id="onbName" maxlength="24" value="${esc(p.name)}" placeholder="Player name"><button type="button" class="ghost sm" id="onbRand" style="margin-top:8px">Shuffle avatar</button></div></div><div class="row"><button type="button" class="go" data-step="2">Next</button><button type="button" class="ghost" data-skip>Skip</button></div>`,
     2:`<div class="kick">Step 2 of 3</div><h2>Install the console once</h2><p class="lede">${S.gpu ? `Your browser can run the models. We recommend <b>${RT[k].name}</b> (${RT[k].model}, ${gbOf(k)} GB) for this device. It downloads once and stays cached; you can browse while it installs.` : S.checked ? "This browser doesn't have WebGPU. You can connect a local Ollama / LM Studio server, use Chrome/Edge/Safari 26+, or try the scripted demo." : "Checking what your device can run…"}</p><div class="row">${S.gpu ? `<button type="button" class="go" data-install="${k}">Install ${RT[k].name} in the background</button>` : `<button type="button" class="go" data-localcfg>Connect local server</button><a href="?mock#portal"><button type="button" class="ghost" tabindex="-1">Try the scripted demo</button></a>`}<button type="button" class="ghost" data-step="3">${S.gpu ? "Later" : "Next"}</button></div>`,
     3:`<div class="kick">${ST.on && ST.level !== "none" ? "One more thing" : "Step 3 of 3"}</div><h2>Pick your first game</h2><p class="lede">Each game has medals to find and a score to beat, and finishing one pays coins for the avatar shop. Stuck? Every game gives you two hints.</p><div class="onbpicks">${BUILTIN.slice(0, 3).map(c => `<a class="nextc" href="#info-${esc(c.id)}" data-done><span class="nart">${art(c)}</span><span><b>${esc(c.title)}</b><span class="small">${esc(genreName(c.genre))}</span></span></a>`).join("")}</div><div class="row"><button type="button" class="ghost" data-done>Just let me browse</button></div>`
   };
@@ -3600,7 +3601,7 @@ $("#endShare").onclick = shareChallenge;
 const STATION_DEFAULT = "http://127.0.0.1:7717";
 const APP_RELEASES = "https://github.com/cpaik/cartridge-zone/releases/latest";
 const SHELL = /Electron\//.test(navigator.userAgent);
-const CZ_MARK = `<svg viewBox="0 0 1024 1024" width="72" height="72" aria-hidden="true"><defs><linearGradient id="czbg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#232634"/><stop offset="1" stop-color="#0b0c10"/></linearGradient><linearGradient id="czc" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a590ff"/><stop offset="1" stop-color="#6a45f5"/></linearGradient></defs><rect x="60" y="60" width="904" height="904" rx="204" fill="url(#czbg)"/><path d="M296 232h432a40 40 0 0 1 40 40v448a40 40 0 0 1-40 40h-52v-72H348v72h-52a40 40 0 0 1-40-40V272a40 40 0 0 1 40-40z" fill="url(#czc)"/><rect x="330" y="296" width="364" height="250" rx="22" fill="#0b0c10"/><path d="M468 356l126 65-126 65z" fill="#c4ff3e"/><g fill="#ddd5ff"><rect x="388" y="716" width="30" height="76" rx="6"/><rect x="442" y="716" width="30" height="76" rx="6"/><rect x="496" y="716" width="30" height="76" rx="6"/><rect x="550" y="716" width="30" height="76" rx="6"/><rect x="604" y="716" width="30" height="76" rx="6"/></g></svg>`;
+const IGLOO_MARK = `<svg viewBox="0 0 1024 1024" width="72" height="72" aria-hidden="true"><defs><linearGradient id="igbg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#232634"/><stop offset="1" stop-color="#0b0c10"/></linearGradient><linearGradient id="igc" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a590ff"/><stop offset="1" stop-color="#6a45f5"/></linearGradient></defs><rect x="60" y="60" width="904" height="904" rx="204" fill="url(#igbg)"/><g transform="translate(0 -46)"><clipPath id="igd"><path d="M192 700a320 320 0 0 1 640 0z"/></clipPath><path d="M192 700a320 320 0 0 1 640 0z" fill="url(#igc)"/><g clip-path="url(#igd)" stroke="#0b0c1066" stroke-width="14" stroke-linecap="round" fill="none"><path d="M180 594h664M180 488h664"/><path d="M300 594v106M724 594v106M256 488v106M406 488v106M618 488v106M768 488v106M512 380v108M388 400v88M636 400v88"/></g><path d="M388 700v-90a124 124 0 0 1 248 0v90z" fill="#ddd5ff"/><path d="M424 700v-88a88 88 0 0 1 176 0v88z" fill="#0b0c10"/><path d="M488 596l62 40-62 40z" fill="#c4ff3e"/><rect x="150" y="696" width="724" height="40" rx="20" fill="#ddd5ff"/></g></svg>`;
 const stSame = () => ST.on && ST.base === location.origin;   // this page was served by the app itself
 const fmtGb = b => (b / 1e9).toFixed(b >= 1e10 ? 0 : 1) + " GB";
 const fmtRate = r => r >= 1e6 ? (r / 1e6).toFixed(1) + " MB/s" : Math.max(1, Math.round(r / 1e3)) + " KB/s";
@@ -3613,14 +3614,14 @@ const tierPill = t => `<span class="tier t-${esc(t)}">${esc(ST.tiers[t]?.name ||
 async function stFetch(path, o = {}){
   let r;
   try { r = await fetch(ST.base + path, {method:o.method || (o.body ? "POST" : "GET"), headers:{...(o.body ? {"Content-Type":"application/json"} : {}), ...(DB.station.token ? {Authorization:"Bearer " + DB.station.token} : {})}, body:o.body ? JSON.stringify(o.body) : undefined, signal:o.signal}); }
-  catch (e) { throw Object.assign(new Error(`Can't reach ${ST.name || "the desktop app"}. Is Cartridge Zone still open on that computer?`), {code:"offline"}); }
+  catch (e) { throw Object.assign(new Error(`Can't reach ${ST.name || "the desktop app"}. Is Igloo still open on that computer?`), {code:"offline"}); }
   const j = await r.json().catch(() => ({}));
   if (!r.ok){ if (r.status === 401){ ST.level = "none"; } throw Object.assign(new Error(j.error?.message || `The desktop app answered ${r.status}.`), {status:r.status, code:j.error?.code}); }
   return j;
 }
 async function stationHello(base){
-  const r = await fetch(base + "/cz/hello", {headers:DB.station.token ? {Authorization:"Bearer " + DB.station.token} : {}, signal:AbortSignal.timeout(2500)});
-  const h = await r.json(); if (h.app !== "cartridge-zone-station") throw new Error("not a station");
+  const r = await fetch(base + "/igloo/hello", {headers:DB.station.token ? {Authorization:"Bearer " + DB.station.token} : {}, signal:AbortSignal.timeout(2500)});
+  const h = await r.json(); if (h.app !== "igloo-station") throw new Error("not a station");
   ST.on = true; ST.base = base; ST.level = h.level; ST.name = h.name || "your computer";
   if (!DB.station.seen || DB.station.base !== base){ DB.station.seen = 1; DB.station.base = base; DB.rt = "local"; save(); }
   return h;
@@ -3647,14 +3648,14 @@ async function stationBoot(){
   if (!ST.on) return false;
   if (ST.level === "none"){
     let paired = false;
-    if (key) try { await stationPaired(await stFetch("/cz/pair", {body:{key, name:stationDeviceName()}})); paired = true; } catch (e) { toast(e.message); }
+    if (key) try { await stationPaired(await stFetch("/igloo/pair", {body:{key, name:stationDeviceName()}})); paired = true; } catch (e) { toast(e.message); }
     if (!paired){ stationBar(); openPairDlg(); }
     return true;
   }
   stationRefresh().then(async () => {
     stationPullCarts();
     if (ST.level === "admin"){
-      try { ST.info = await stFetch("/cz/setup"); } catch {}
+      try { ST.info = await stFetch("/igloo/setup"); } catch {}
       if (!ST.status?.setup?.done && !ST.models.some(m => m.installed)) return openSetup();
       if (["engine", "starter", "model", "switch"].includes(ST.status?.setup?.phase)) return openSetup();   // the window was closed mid-setup
     }
@@ -3666,12 +3667,12 @@ async function stationRefresh(){
   if (!ST.on || ST.level === "none") return;
   clearTimeout(ST.poll);
   try {
-    const j = await stFetch("/cz/models"); ST.models = j.models; ST.tiers = j.tiers; ST.order = j.order; ST.status = j.status; ST.name = j.status.name; ST.note = "";
+    const j = await stFetch("/igloo/models"); ST.models = j.models; ST.tiers = j.tiers; ST.order = j.order; ST.status = j.status; ST.name = j.status.name; ST.note = "";
     if (ST.level === "admin"){
-      const before = ST.devices.length; ST.devices = (await stFetch("/cz/devices")).devices; ST.app = await stFetch("/cz/app");
+      const before = ST.devices.length; ST.devices = (await stFetch("/igloo/devices")).devices; ST.app = await stFetch("/igloo/app");
       if (ST.pair && ST.devices.length > before){ ST.pair = null; toast(`${ST.devices.at(-1).name} is paired`); }   // the phone finished: put the codes away
     }
-    ST.library = (await stFetch("/cz/library")).items;
+    ST.library = (await stFetch("/igloo/library")).items;
     if (S.loaded === "local" && !ST.status.running && !ST.status.starting && !ST.status.idled){ S.loaded = null; S.loadedModel = null; S.engine = null; }   // stopped on the computer (asleep is fine: it wakes on the next line)
     else if (S.loaded === "local" && ST.status.running) S.localModel = ST.status.running.name;
   } catch (e) { ST.note = e.message; if (e.code === "pair") openPairDlg(); }
@@ -3708,7 +3709,7 @@ async function stationReady(){
     const have = ST.models.filter(m => m.installed), pick = have.find(m => m.key === ST.status.last) || have[0];
     if (!pick) throw new Error(ST.level === "admin" ? "No model is installed on this computer yet." : `No model is installed on ${ST.name} yet. Finish setting up there first.`);
     progress(0.5, `Starting ${pick.name} on ${ST.name}. Large models take a minute to load…`);
-    ST.status = await stFetch("/cz/run", {body:{key:pick.key}});
+    ST.status = await stFetch("/igloo/run", {body:{key:pick.key}});
   }
   return ST.status.running.name;
 }
@@ -3723,21 +3724,21 @@ async function stationPaired(j){
 }
 function openPairDlg(base){
   if (base) ST.base = base;
-  $("#pairP").innerHTML = `On your computer, open Cartridge Zone, go to <b>Models</b> and press <b>Add a phone</b>. Scan the code it shows with this device's camera, or type the six digits here.`;
+  $("#pairP").innerHTML = `On your computer, open Igloo, go to <b>Models</b> and press <b>Add a phone</b>. Scan the code it shows with this device's camera, or type the six digits here.`;
   $("#pairName").value = $("#pairName").value || stationDeviceName();
   $("#pairStatus").textContent = ""; $("#pairDlg").hidden = false; setTimeout(() => $("#pairCode").focus(), 50);
 }
 $("#pairClose").onclick = () => { $("#pairDlg").hidden = true; };
 $("#pairForm").onsubmit = async e => {
   e.preventDefault(); $("#pairGo").disabled = true; $("#pairStatus").textContent = "Checking…";
-  try { await stationPaired(await stFetch("/cz/pair", {body:{code:$("#pairCode").value, name:$("#pairName").value}})); }
+  try { await stationPaired(await stFetch("/igloo/pair", {body:{code:$("#pairCode").value, name:$("#pairName").value}})); }
   catch (err) { $("#pairStatus").textContent = err.message; }
   $("#pairGo").disabled = false;
 };
 /* From the hosted site: the player says the app is running here, so look for it. The browser may ask permission to reach this computer. */
 async function stationConnect(){
   try { ST.base = STATION_DEFAULT; const h = await stationHello(STATION_DEFAULT); if (h.level === "none") openPairDlg(); else { await stationRefresh(); loadRuntime("local"); } }
-  catch (e) { ST.on = false; toast("No desktop app answered on this computer. Start Cartridge Zone and try again."); }
+  catch (e) { ST.on = false; toast("No desktop app answered on this computer. Start Igloo and try again."); }
   renderConsole();
 }
 function stationForget(){ clearTimeout(ST.poll); DB.station = {base:"", token:"", name:"", seen:0}; if (DB.rt === "local") DB.rt = "pocket"; save(); if (S.loaded === "local"){ S.loaded = null; S.loadedModel = null; S.engine = null; } ST.on = false; ST.level = "none"; stationSkin(); renderRt(); renderConsole(); toast("Disconnected from the desktop app"); }
@@ -3747,14 +3748,14 @@ async function stationPullCarts(){
   if (!ST.on || ST.level === "none") return 0;
   let n = 0;
   for (const it of ST.library.filter(x => x.kind === "cart" && !DB.carts.some(c => c.id === x.id))){
-    try { const o = await stFetch("/cz/library/" + encodeURIComponent(it.id)); DB.carts.push(sanitizeV3(o.cart)); n++; } catch (e) { console.warn("Skipped a library cart", e); }
+    try { const o = await stFetch("/igloo/library/" + encodeURIComponent(it.id)); DB.carts.push(sanitizeV3(o.cart)); n++; } catch (e) { console.warn("Skipped a library cart", e); }
   }
   if (n){ save(); loadUserCarts(); if (/^#?(mine|portal|$)/.test(location.hash.slice(1) || "portal")) route(); }
   return n;
 }
 async function stationSyncCarts(){
   let up = 0;
-  if (ST.level === "admin") for (const c of DB.carts) if (!ST.library.some(x => x.id === c.id)){ try { await stFetch("/cz/library", {body:{id:c.id, kind:"cart", title:c.title, cart:c}}); up++; } catch (e) { console.warn(e); } }
+  if (ST.level === "admin") for (const c of DB.carts) if (!ST.library.some(x => x.id === c.id)){ try { await stFetch("/igloo/library", {body:{id:c.id, kind:"cart", title:c.title, cart:c}}); up++; } catch (e) { console.warn(e); } }
   await stationRefresh(); const down = await stationPullCarts();
   toast(up || down ? `${up ? up + " saved to this computer" : ""}${up && down ? ", " : ""}${down ? down + " added here" : ""}` : "Carts are already in step"); renderConsole();
 }
@@ -3763,7 +3764,7 @@ async function stationSyncCarts(){
 const SU = {info:null, model:"", lan:true, autostart:true, updates:true, change:false, pair:null, err:""};
 async function openSetup(){
   $("#setupDlg").hidden = false; SU.err = ""; renderSetup();
-  try { ST.info = SU.info = await stFetch("/cz/setup"); SU.autostart = !!SU.info.app.canAutostart; } catch (e) { SU.err = e.message; }
+  try { ST.info = SU.info = await stFetch("/igloo/setup"); SU.autostart = !!SU.info.app.canAutostart; } catch (e) { SU.err = e.message; }
   renderSetup(); stationRefresh();
 }
 function closeSetup(play){
@@ -3776,7 +3777,7 @@ function setupPhone(){
 }
 function renderSetup(){
   const el = $("#setupBody"), s = ST.status || {}, su = s.setup || {}, info = SU.info;
-  const aside = `<div class="setupa">${CZ_MARK}<div class="logo">CARTRIDGE<b>.</b>ZONE</div><p style="margin:0;color:#d6d9e2">Games where every character is voiced by an AI that runs on your own computer.</p><ul><li>Private. Nothing you type leaves this machine.</li><li>Free to run. No account, no subscription, no cloud bill.</li><li>Play on your phone too, through this computer.</li></ul></div>`;
+  const aside = `<div class="setupa">${IGLOO_MARK}<div class="logo">IGLOO<b>.</b></div><p style="margin:0;color:#d6d9e2">Games where every character is voiced by an AI that runs on your own computer.</p><ul><li>Private. Nothing you type leaves this machine.</li><li>Free to run. No account, no subscription, no cloud bill.</li><li>Play on your phone too, through this computer.</li></ul></div>`;
   const model = k => ST.models.find(m => m.key === k) || {key:k, name:k, gb:0, tier:"desk", by:"", note:""};
   const running = ["engine", "starter", "model", "switch"].includes(su.phase);
   let body;
@@ -3793,7 +3794,7 @@ function renderSetup(){
         ${SU.change ? `<select id="suModel" aria-label="Model">${ST.models.filter(m => m.source === "download" && !m.custom).map(m => `<option value="${esc(m.key)}" ${m.key === pick.key ? "selected" : ""}>${esc(ST.tiers[m.tier]?.name || m.tier)} · ${esc(m.name)} · ${m.gb} GB${m.key === rec.best ? " · recommended" : ""}</option>`).join("")}</select>` : `<a href="#" class="small" data-st="su:change">Choose a different model</a>`}</div>
       <div style="display:grid;gap:12px">
         ${opt("lan", SU.lan, "Let my phone play through this computer", "Over an encrypted WireGuard tunnel. Only phones you add can connect.")}
-        ${info.app.shell ? opt("updates", SU.updates, "Keep Cartridge Zone up to date", "New versions install themselves when you quit.") : ""}
+        ${info.app.shell ? opt("updates", SU.updates, "Keep Igloo up to date", "New versions install themselves when you quit.") : ""}
         ${info.app.shell ? opt("autostart", SU.autostart, "Start when I log in", info.app.canAutostart ? "It waits quietly in the tray, so your phone can always play." : "Available in the installed app.", info.app.canAutostart) : ""}
       </div>
       ${SU.err ? `<p class="small dn" role="alert" style="margin:0">${esc(SU.err)}</p>` : ""}
@@ -3835,7 +3836,7 @@ function stationRow(m){
 }
 function stationPanel(){
   if (MOCK) return "";
-  if (!ST.on) return `<div class="sthero" style="margin-bottom:18px"><div class="swho"><div class="stk">Desktop app</div><div class="stn">Bigger models. Your phone as a second screen.</div><div class="small">The Cartridge Zone app keeps models on your computer's disk, runs them outside the browser so larger ones fit, and lets your phone play through it. One install, one press to set up.</div></div><div class="row"><a class="pill" href="${APP_RELEASES}" target="_blank" rel="noopener"><b>Get the app</b></a><button type="button" class="ghost sm" data-st="connect">It's already running: connect</button></div></div>`;
+  if (!ST.on) return `<div class="sthero" style="margin-bottom:18px"><div class="swho"><div class="stk">Desktop app</div><div class="stn">Bigger models. Your phone as a second screen.</div><div class="small">The Igloo app keeps models on your computer's disk, runs them outside the browser so larger ones fit, and lets your phone play through it. One install, one press to set up.</div></div><div class="row"><a class="pill" href="${APP_RELEASES}" target="_blank" rel="noopener"><b>Get the app</b></a><button type="button" class="ghost sm" data-st="connect">It's already running: connect</button></div></div>`;
   if (ST.level === "none") return `<div class="sthero" style="margin-bottom:18px"><span class="pulse"></span><div class="swho"><div class="stk">Not paired</div><div class="stn">${esc(ST.name)}</div><div class="small">This device hasn't been paired with that computer yet.</div></div><div class="row"><button type="button" class="go sm" data-st="pair">Pair this device</button>${stSame() ? "" : `<button type="button" class="ghost sm" data-st="forget">Forget it</button>`}</div></div>`;
   const admin = ST.level === "admin", s = ST.status || {}, run = s.running, a = ST.app || {}, u = a.update || {}, pr = ST.pair && ST.pair.expires > Date.now() ? ST.pair : null;
   const list = [...ST.models].sort((x, y) => ST.order.indexOf(x.tier) - ST.order.indexOf(y.tier)), mine = list.filter(m => m.installed || m.download), rest = admin ? list.filter(m => !m.installed && !m.download) : [];
@@ -3851,7 +3852,7 @@ function stationPanel(){
   const upText = !a.shell ? "Running without the app window." : !a.packaged ? "Running from source, so updates come from git." : u.state === "ready" ? `Version ${esc(u.version)} is downloaded and installs when you restart.` : u.state === "downloading" ? `Downloading version ${esc(u.version)}… ${u.percent}%` : u.state === "checking" ? "Checking for a newer version…" : u.state === "manual" ? `Version ${esc(u.version)} is out, but this copy can't replace itself. <a href="${esc(a.releases || APP_RELEASES)}" target="_blank" rel="noopener">Download it here.</a>` : u.state === "error" ? "Couldn't check for updates just now." : u.state === "current" ? "You have the latest version." : "";
   const tog = (key, on, can = true) => `<button type="button" class="sw ${on && can ? "on" : ""}" role="switch" aria-checked="${!!(on && can)}" data-st="app:${key}:${on ? "off" : "on"}" ${can ? "" : "disabled"}></button>`;
   const app = !admin ? "" : `<div class="sech">App</div><div class="srows">
-      <div class="setrow"><div><b>Cartridge Zone ${esc(a.version || "")}</b><div class="small">Model engine: llama.cpp ${esc(a.engine || "")}. ${upText}</div></div>${u.state === "ready" ? `<button type="button" class="go sm" data-st="app:install">Restart to update</button>` : a.packaged ? `<button type="button" class="ghost sm" data-st="app:check">Check for updates</button>` : ""}</div>
+      <div class="setrow"><div><b>Igloo ${esc(a.version || "")}</b><div class="small">Model engine: llama.cpp ${esc(a.engine || "")}. ${upText}</div></div>${u.state === "ready" ? `<button type="button" class="go sm" data-st="app:install">Restart to update</button>` : a.packaged ? `<button type="button" class="ghost sm" data-st="app:check">Check for updates</button>` : ""}</div>
       ${a.shell ? `<div class="setrow"><div><b>Keep the app up to date</b><div class="small">New versions download in the background and install when you quit.</div></div>${tog("updates", a.updates)}</div>
       <div class="setrow"><div><b>Start when I log in</b><div class="small">${a.canAutostart ? "The app waits in the tray, so your phone can play without you touching this computer." : "Available in the installed app."}</div></div>${tog("autostart", a.autostart, a.canAutostart)}</div>` : ""}
       <div class="setrow"><div><b>Free the model's memory when idle</b><div class="small">The next game wakes it again in a few seconds.</div></div><select data-stsel="idle" aria-label="Free memory after">${[[10, "After 10 minutes"], [20, "After 20 minutes"], [60, "After an hour"], [0, "Never"]].map(([v, t]) => `<option value="${v}" ${a.idleMin === v ? "selected" : ""}>${t}</option>`).join("")}</select></div>
@@ -3904,7 +3905,7 @@ const codeBox = (title, code) => `<h4 class="hrow">${title}<button type="button"
 function renderDev(){
   const el = $("#devBody"); if (!el) return;
   const base = ST.on ? ST.base : STATION_DEFAULT, live = ST.on && ST.level !== "none", run = ST.status?.running;
-  el.innerHTML = `<div class="devhero"><span class="kick">For developers</span><h1>Build a game for Cartridge Zone</h1>
+  el.innerHTML = `<div class="devhero"><span class="kick">For developers</span><h1>Build a game for Igloo</h1>
       <p class="lede">Your game asks for a line. The player's own computer writes it. No API key, no server, no bill, and it works the same in the app, in a browser tab and on a paired phone.</p>
       <div class="row"><span class="livepill"><span class="dot ${live ? "y" : ""}"></span>${live ? `Live at <b class="addr">${esc(base)}</b>${run ? ` · ${esc(run.name)}` : " · the model wakes on the first request"}` : `The desktop app isn't connected here`}</span>${live ? "" : `<a class="pill" href="${APP_RELEASES}" target="_blank" rel="noopener"><b>Get the app</b></a>`}</div></div>
     <div class="devgrid">
@@ -3917,15 +3918,15 @@ function renderDev(){
   })
 });
 const {text} = await r.json();`)}<p class="small" style="margin:10px 0 0">That's the whole integration. Add <code>schema</code> (a JSON schema) and the answer also comes back parsed, as <code>data</code>.</p></div>
-      <div class="panel">${codeBox("2 · Or one script tag", `<script src="${base}/sdk/cartridge.js"><\/script>
+      <div class="panel">${codeBox("2 · Or one script tag", `<script src="${base}/sdk/igloo.js"><\/script>
 <script type="module">
-  const line = await cartridge.chat([
+  const line = await igloo.chat([
     {role: "user", content: "Got any potions?"}
   ]);
-  const mood = await cartridge.classify(
+  const mood = await igloo.classify(
     "I love this shop!", ["happy", "angry", "bored"]);
-  cartridge.save({gold: 12});
-<\/script>`)}<p class="small" style="margin:10px 0 0">The same <code>cartridge.*</code> calls exist inside the portal, so a game written this way can be uploaded unchanged.</p></div>
+  igloo.save({gold: 12});
+<\/script>`)}<p class="small" style="margin:10px 0 0">The same <code>igloo.*</code> calls exist inside the portal, so a game written this way can be uploaded unchanged.</p></div>
       <div class="panel">${codeBox("3 · Or any OpenAI client", `from openai import OpenAI
 
 client = OpenAI(base_url="${base}/v1", api_key="local")
@@ -3943,7 +3944,7 @@ print(reply.choices[0].message.content)`)}<p class="small" style="margin:10px 0 
       <div><b>It starts itself</b><span class="small">The first request wakes the player's model. You never ask anyone to press Start.</span></div>
       <div><b>One request at a time</b><span class="small">Requests queue in order, so two tabs or a phone and a desktop never fight over the GPU.</span></div>
       <div><b>Structured answers</b><span class="small">Pass a JSON schema and the model is constrained to it. No parsing prose.</span></div>
-      <div><b>Tiers, not model names</b><span class="small">Players choose the model. <code>cartridge.info()</code> tells you what's running if you want to adapt.</span></div>
+      <div><b>Tiers, not model names</b><span class="small">Players choose the model. <code>igloo.info()</code> tells you what's running if you want to adapt.</span></div>
       <div><b>Private by construction</b><span class="small">The app answers this computer, localhost pages and paired devices. Nothing is sent to a server of ours, because there isn't one.</span></div>
     </div>
     <div class="sech">Ship it</div>
@@ -3964,8 +3965,8 @@ async function stationClick(t){
       else if (arg === "close") return closeSetup(false);
       else if (arg === "phone"){ closeSetup(false); location.hash = "#console"; return stationClick({dataset:{st:"paircode:wg"}}); }
       else if (arg === "play") return closeSetup(true);
-      else if (arg === "skip"){ await stFetch("/cz/setup", {body:{skip:true}}); closeSetup(false); location.hash = "#console"; return stationRefresh(); }
-      else if (arg === "go"){ t.disabled = true; SU.err = ""; try { await stFetch("/cz/setup", {body:{model:SU.model || undefined, phone:SU.lan, updates:SU.updates, ...(SU.info?.app.canAutostart ? {autostart:SU.autostart} : {})}}); } catch (e) { SU.err = e.message; } await stationRefresh(); }
+      else if (arg === "skip"){ await stFetch("/igloo/setup", {body:{skip:true}}); closeSetup(false); location.hash = "#console"; return stationRefresh(); }
+      else if (arg === "go"){ t.disabled = true; SU.err = ""; try { await stFetch("/igloo/setup", {body:{model:SU.model || undefined, phone:SU.lan, updates:SU.updates, ...(SU.info?.app.canAutostart ? {autostart:SU.autostart} : {})}}); } catch (e) { SU.err = e.message; } await stationRefresh(); }
       return renderSetup();
     }
     if (act === "setup") return openSetup();
@@ -3973,19 +3974,19 @@ async function stationClick(t){
     if (act === "pair") return openPairDlg();
     if (act === "forget") return stationForget();
     if (act === "sync") return stationSyncCarts();
-    if (act === "install") await stFetch("/cz/models/install", {body:{key:arg}});
-    else if (act === "pause") await stFetch("/cz/models/pause", {body:{key:arg}});
-    else if (act === "remove") await stFetch("/cz/models/" + encodeURIComponent(arg), {method:"DELETE"});
-    else if (act === "stop") await stFetch("/cz/stop", {method:"POST"});
-    else if (act === "run"){ t.disabled = true; t.textContent = "Starting…"; DB.rt = "local"; save(); await stFetch("/cz/run", {body:{key:arg}}); S.loaded = S.loaded === "local" ? null : S.loaded; await stationRefresh(); await loadRuntime("local"); }
-    else if (act === "lan"){ await stFetch("/cz/lan", {body:{on:arg === "on"}}); ST.pair = null; }
-    else if (act === "paircode"){ ST.pair = await stFetch("/cz/pair/start", {body:arg === "wifi" ? {via:"wifi", lan:true} : {via:"wireguard"}}); }
+    if (act === "install") await stFetch("/igloo/models/install", {body:{key:arg}});
+    else if (act === "pause") await stFetch("/igloo/models/pause", {body:{key:arg}});
+    else if (act === "remove") await stFetch("/igloo/models/" + encodeURIComponent(arg), {method:"DELETE"});
+    else if (act === "stop") await stFetch("/igloo/stop", {method:"POST"});
+    else if (act === "run"){ t.disabled = true; t.textContent = "Starting…"; DB.rt = "local"; save(); await stFetch("/igloo/run", {body:{key:arg}}); S.loaded = S.loaded === "local" ? null : S.loaded; await stationRefresh(); await loadRuntime("local"); }
+    else if (act === "lan"){ await stFetch("/igloo/lan", {body:{on:arg === "on"}}); ST.pair = null; }
+    else if (act === "paircode"){ ST.pair = await stFetch("/igloo/pair/start", {body:arg === "wifi" ? {via:"wifi", lan:true} : {via:"wireguard"}}); }
     else if (act === "pairdone") ST.pair = null;
     else if (act === "where") ST.where = arg;
-    else if (act === "away"){ ST.pair = null; await stFetch("/cz/tunnel", {body:{away:arg === "on"}}); }
-    else if (act === "phone"){ ST.pair = null; await stFetch("/cz/tunnel", {body:{on:false}}); await stFetch("/cz/lan", {body:{on:false}}); }
-    else if (act === "unpair") await stFetch("/cz/devices/" + encodeURIComponent(arg), {method:"DELETE"});
-    else if (act === "app"){ const [k, v] = arg.split(":"); ST.app = await stFetch("/cz/app", {body:k === "install" ? {install:true} : k === "check" ? {check:true} : {[k]:v === "on"}}); if (k === "install") toast("Restarting to update…"); if (k === "check") toast("Checking for updates…"); }
+    else if (act === "away"){ ST.pair = null; await stFetch("/igloo/tunnel", {body:{away:arg === "on"}}); }
+    else if (act === "phone"){ ST.pair = null; await stFetch("/igloo/tunnel", {body:{on:false}}); await stFetch("/igloo/lan", {body:{on:false}}); }
+    else if (act === "unpair") await stFetch("/igloo/devices/" + encodeURIComponent(arg), {method:"DELETE"});
+    else if (act === "app"){ const [k, v] = arg.split(":"); ST.app = await stFetch("/igloo/app", {body:k === "install" ? {install:true} : k === "check" ? {check:true} : {[k]:v === "on"}}); if (k === "install") toast("Restarting to update…"); if (k === "check") toast("Checking for updates…"); }
   } catch (e) { toast(e.message); }
   await stationRefresh(); renderConsole();
 }
@@ -3996,7 +3997,7 @@ document.addEventListener("click", e => {
 });
 document.addEventListener("change", async e => {
   if (e.target.id === "suModel"){ SU.model = e.target.value; e.target.blur(); return renderSetup(); }
-  if (e.target.dataset?.stsel === "idle"){ try { ST.app = await stFetch("/cz/app", {body:{idleMin:+e.target.value}}); } catch (err) { toast(err.message); } e.target.blur(); renderConsole(); }
+  if (e.target.dataset?.stsel === "idle"){ try { ST.app = await stFetch("/igloo/app", {body:{idleMin:+e.target.value}}); } catch (err) { toast(err.message); } e.target.blur(); renderConsole(); }
 });
 document.addEventListener("submit", async e => {
   const f = e.target.closest("[data-stform]"); if (!f) return; e.preventDefault();
@@ -4007,9 +4008,9 @@ document.addEventListener("submit", async e => {
     return;
   }
   try {
-    if (f.dataset.stform === "host"){ await stFetch("/cz/tunnel", {body:{host:f.host.value}}); ST.pair = null; toast(f.host.value.trim() ? "Saved. Add the phone again to give it this address." : "Cleared"); }
-    else if (f.dataset.stform === "add"){ const repo = f.repo.value.trim(); if (!repo) return; await stFetch("/cz/models/add", {body:{repo}}); toast("Added. Press Install on its row."); }
-    else { const j = await stFetch("/cz/server", {body:{url:f.url.value.trim()}}); toast(j.models?.length ? `Found ${j.models.length} models on that server` : "Server removed"); }
+    if (f.dataset.stform === "host"){ await stFetch("/igloo/tunnel", {body:{host:f.host.value}}); ST.pair = null; toast(f.host.value.trim() ? "Saved. Add the phone again to give it this address." : "Cleared"); }
+    else if (f.dataset.stform === "add"){ const repo = f.repo.value.trim(); if (!repo) return; await stFetch("/igloo/models/add", {body:{repo}}); toast("Added. Press Install on its row."); }
+    else { const j = await stFetch("/igloo/server", {body:{url:f.url.value.trim()}}); toast(j.models?.length ? `Found ${j.models.length} models on that server` : "Server removed"); }
   } catch (err) { toast(err.message); }
   document.activeElement?.blur?.(); await stationRefresh(); renderConsole();
 });

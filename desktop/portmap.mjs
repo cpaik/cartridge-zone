@@ -53,7 +53,7 @@ async function soap(control, service, action, args){
   if (!r.ok){ const code = /<errorCode>(\d+)<\/errorCode>/.exec(text)?.[1]; const e = new Error(`the router refused (UPnP error ${code || r.status})`); e.upnp = +code || 0; throw e; }
   return text;
 }
-export async function upnp(port, {name = "Cartridge Zone", lifetime = 3600, timeout = 2500, ssdp = {address: "239.255.255.250", port: 1900}} = {}){
+export async function upnp(port, {name = "Igloo", lifetime = 3600, timeout = 2500, ssdp = {address: "239.255.255.250", port: 1900}} = {}){
   const search = ["M-SEARCH * HTTP/1.1", `HOST: ${ssdp.address}:${ssdp.port}`, 'MAN: "ssdp:discover"', "MX: 2", "ST: urn:schemas-upnp-org:device:InternetGatewayDevice:1", "", ""].join("\r\n");
   const found = await udpAsk(ssdp.address, ssdp.port, Buffer.from(search), timeout, (m, from) => {
     const loc = /^location:\s*(\S+)/im.exec(m.toString("latin1"))?.[1]; if (!loc) return undefined;

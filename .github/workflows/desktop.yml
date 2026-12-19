@@ -115,7 +115,7 @@ jobs:
           if [ "$RUNNER_OS" = "macOS" ]; then codesign --verify --deep --strict --verbose=2 dist/mac-arm64/*.app; fi
       - uses: actions/upload-artifact@v4
         with:
-          name: cartridge-zone-${{ runner.os }}
+          name: igloo-${{ runner.os }}
           if-no-files-found: error
           retention-days: 14
           path: |
@@ -145,4 +145,4 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           ls -la dist
-          gh release create "$TAG" dist/* --repo "$REPO" --draft --title "Cartridge Zone $TAG" --generate-notes
+          gh release create "$TAG" dist/* --repo "$REPO" --draft --title "Igloo $TAG" --generate-notes

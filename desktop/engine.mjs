@@ -97,9 +97,9 @@ export async function fetchRelease(dest, {url, file, sha256, keep: wanted, must,
 }
 
 /* Download the pinned llama.cpp build for a platform, check it, and unpack it into `dest`. Returns {bin, dir}. */
-export async function fetchEngine(dest, {platform = process.platform, arch = process.arch, base = process.env.CZ_ENGINE_BASE || ENGINE.base, pin = ENGINE, onProgress, signal} = {}){
+export async function fetchEngine(dest, {platform = process.platform, arch = process.arch, base = process.env.IGLOO_ENGINE_BASE || ENGINE.base, pin = ENGINE, onProgress, signal} = {}){
   const b = pin.builds[`${platform}-${arch}`];
-  if (!b) throw new Error(`There is no ready-made llama.cpp build for ${platform} ${arch}. Install llama.cpp yourself and set CZ_LLAMA_SERVER to the path of llama-server.`);
+  if (!b) throw new Error(`There is no ready-made llama.cpp build for ${platform} ${arch}. Install llama.cpp yourself and set IGLOO_LLAMA_SERVER to the path of llama-server.`);
   return fetchRelease(dest, {url: `${base}/${pin.tag}/${b.file}`, file: b.file, sha256: b.sha256, keep: name => keep(name, platform), must: engineName(platform),
     what: `the model engine (llama.cpp ${pin.tag})`, meta: {tag: pin.tag}, onProgress, signal});
 }

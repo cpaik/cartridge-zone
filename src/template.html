@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Cartridge Zone</title>
+<title>Igloo</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bungee&family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@500;600;700&display=swap" rel="stylesheet">
 <style>
@@ -336,7 +336,7 @@ body.app #stBar{display:flex;gap:16px;align-items:center;order:3;flex:none}
 <body>
 <div class="demo" id="demoBar" hidden><span id="demoTxt">Demo mode: scripted replies, no model. Remove <code>?mock</code> from the address to use the real in-browser runtime.</span> <button id="dlBtn" hidden>Download the playable version</button></div>
 <header><div class="wrap hd">
-  <a class="logo" href="#portal">CARTRIDGE<b>.</b>ZONE</a>
+  <a class="logo" href="#portal">IGLOO<b>.</b></a>
   <nav id="nav">
     <a href="#portal" data-r="portal" data-app="Store">Front page</a>
     <a href="#yours" data-r="yours" data-app="Library">Your carts</a>
@@ -457,7 +457,7 @@ body.app #stBar{display:flex;gap:16px;align-items:center;order:3;flex:none}
       </form>
       <div class="fs docs">
         <h2 style="font-size:22px">How games talk to the model</h2>
-        <p>Inside Cartridge Zone, these work exactly like the OpenAI API, answered by the model on the player's own device:</p>
+        <p>Inside Igloo, these work exactly like the OpenAI API, answered by the model on the player's own device:</p>
         <ul><li><code>POST /v1/chat/completions</code> with messages, temperature, max_tokens, stop, seed</li><li><code>stream: true</code> server-sent events, like the real API</li><li><code>response_format: {type: "json_object", schema}</code> for structured output</li><li><code>GET /v1/models</code> lists the runtimes</li></ul>
         <p class="small">Players choose the model behind each runtime on their <a href="#console">Console</a> page. Reasoning models are told to answer directly, so your game never receives <code>&lt;think&gt;</code> text.</p>
         <h4>Plain fetch</h4>
@@ -471,23 +471,23 @@ body.app #stBar{display:flex;gap:16px;align-items:center;order:3;flex:none}
 const reply = (await res.json()).choices[0].message.content;</code></pre>
         <h4>The official OpenAI SDK</h4>
 <pre><code>import OpenAI from "https://esm.sh/openai";
-const ai = new OpenAI({ baseURL: "https://cartridge.local/v1",
+const ai = new OpenAI({ baseURL: "https://igloo.local/v1",
   apiKey: "local", dangerouslyAllowBrowser: true });
 const r = await ai.chat.completions.create({
   model: "pocket", messages: [{role: "user", content: "Hi"}] });</code></pre>
         <h4>The built-in helper</h4>
-<pre><code>const line = await cartridge.chat(messages, {max_tokens: 60});
-const data = await cartridge.json(messages, schema);
-const {label} = await cartridge.classify(input, ["fight","flee","talk"]);
-for await (const t of cartridge.stream(messages, {signal})) out.textContent += t;</code></pre>
+<pre><code>const line = await igloo.chat(messages, {max_tokens: 60});
+const data = await igloo.json(messages, schema);
+const {label} = await igloo.classify(input, ["fight","flee","talk"]);
+for await (const t of igloo.stream(messages, {signal})) out.textContent += t;</code></pre>
         <h4>Medals, scoreboards and saves</h4>
-<pre><code>const me = await cartridge.player();   // {name, level, avatar}
-await cartridge.unlockMedal("first-win",
+<pre><code>const me = await igloo.player();   // {name, level, avatar}
+await igloo.unlockMedal("first-win",
   {name: "First Win", desc: "Beat level 1", points: 10});
-await cartridge.postScore(4200);           // personal best
-await cartridge.save("slot1", {level: 3}); // up to 10 slots
-const progress = await cartridge.load("slot1");
-await cartridge.speak("Welcome back.",     // said aloud if the player
+await igloo.postScore(4200);           // personal best
+await igloo.save("slot1", {level: 3}); // up to 10 slots
+const progress = await igloo.load("slot1");
+await igloo.speak("Welcome back.",     // said aloud if the player
   {voice: "bm_george"});                   // has the voice chip on</code></pre>
         <p class="small">Medals count toward the player's level and show on their profile and your game's page. Points are 5, 10, 25, 50 or 100.</p>
         <h4>House rules</h4>
@@ -512,7 +512,7 @@ await cartridge.speak("Welcome back.",     // said aloud if the player
     <details class="insp" id="gInsp"><summary>Model inspector <span class="small" id="gInspCount"></span></summary><div class="row" style="margin:8px 0"><button type="button" class="ghost sm" id="gInspClear">Clear log</button></div><div id="gInspList"></div></details>
   </section>
 </main>
-<footer><div class="wrap">To run the real version: save the file, run <code>python3 -m http.server 8000</code> in its folder, then open <code>localhost:8000/cartridge-zone.html</code> in Chrome, Edge, or Safari 26+.<br>Prototype. Models run through <a href="https://github.com/mlc-ai/web-llm">WebLLM</a> on WebGPU; weights come from Hugging Face and are cached by your browser. Voices come from <a href="https://github.com/hexgrad/kokoro">Kokoro</a>. Ratings, plays, coins and your profile are stored only in this browser.</div></footer>
+<footer><div class="wrap">To run the real version: save the file, run <code>python3 -m http.server 8000</code> in its folder, then open <code>localhost:8000/igloo.html</code> in Chrome, Edge, or Safari 26+.<br>Prototype. Models run through <a href="https://github.com/mlc-ai/web-llm">WebLLM</a> on WebGPU; weights come from Hugging Face and are cached by your browser. Voices come from <a href="https://github.com/hexgrad/kokoro">Kokoro</a>. Ratings, plays, coins and your profile are stored only in this browser.</div></footer>
 
 <div class="end" id="end" role="dialog" aria-modal="true" aria-labelledby="endT"><div class="endc" id="endc">
   <div class="kick" id="endK"></div><div class="big" id="endT"></div><p class="lede" id="endP" style="margin:0"></p>
@@ -525,9 +525,9 @@ await cartridge.speak("Welcome back.",     // said aloud if the player
 <div class="dlg" id="onb" hidden role="dialog" aria-modal="true"><div class="panel onbp" id="onbBody"></div></div>
 <div class="dlg" id="shareDlg" hidden role="dialog" aria-modal="true" aria-labelledby="shareDlgT"><div class="panel"><h4 id="shareDlgT">Copy this link</h4><textarea id="shareDlgIn" rows="4" readonly style="font:12px/1.4 ui-monospace,Menlo,monospace"></textarea><div class="row" style="margin-top:8px"><button type="button" class="sm" id="shareDlgClose">Done</button></div></div></div>
 <div class="dlg" id="cacheDlg" hidden role="dialog" aria-modal="true" aria-labelledby="cacheDlgT"><div class="panel" style="display:grid;gap:10px"><h4 id="cacheDlgT" style="margin:0">Model storage &amp; cache</h4><div id="cacheBody"></div><div class="row"><button type="button" class="sm" id="cacheClose">Done</button></div></div></div>
-<div class="dlg" id="localDlg" hidden role="dialog" aria-modal="true" aria-labelledby="localDlgT"><div class="panel" style="display:grid;gap:10px"><h4 id="localDlgT" style="margin:0">Local OpenAI-compatible server</h4><p class="small" style="margin:0">Point Cartridge Zone at Ollama (<code>http://localhost:11434/v1</code>) or LM Studio (<code>http://localhost:1234/v1</code>). Works even without WebGPU. Enable CORS on your server (e.g. <code>OLLAMA_ORIGINS=*</code>).</p><div><label for="locUrl">Base URL</label><input id="locUrl" placeholder="http://localhost:11434/v1"></div><div><label for="locModel">Model name (leave blank to auto-pick)</label><input id="locModel" placeholder="llama3.2"></div><div><label for="locKey">API key (optional)</label><input id="locKey" type="password" placeholder="Optional"></div><div class="small" id="locStatus"></div><div class="row"><button type="button" class="ghost sm" id="locTest">Test &amp; list models</button><button type="button" class="go sm" id="locSave">Save &amp; connect</button><button type="button" class="sm" id="locClose">Cancel</button></div></div></div>
+<div class="dlg" id="localDlg" hidden role="dialog" aria-modal="true" aria-labelledby="localDlgT"><div class="panel" style="display:grid;gap:10px"><h4 id="localDlgT" style="margin:0">Local OpenAI-compatible server</h4><p class="small" style="margin:0">Point Igloo at Ollama (<code>http://localhost:11434/v1</code>) or LM Studio (<code>http://localhost:1234/v1</code>). Works even without WebGPU. Enable CORS on your server (e.g. <code>OLLAMA_ORIGINS=*</code>).</p><div><label for="locUrl">Base URL</label><input id="locUrl" placeholder="http://localhost:11434/v1"></div><div><label for="locModel">Model name (leave blank to auto-pick)</label><input id="locModel" placeholder="llama3.2"></div><div><label for="locKey">API key (optional)</label><input id="locKey" type="password" placeholder="Optional"></div><div class="small" id="locStatus"></div><div class="row"><button type="button" class="ghost sm" id="locTest">Test &amp; list models</button><button type="button" class="go sm" id="locSave">Save &amp; connect</button><button type="button" class="sm" id="locClose">Cancel</button></div></div></div>
 <div class="dlg setup" id="setupDlg" hidden role="dialog" aria-modal="true" aria-labelledby="setupT"><div class="setupc" id="setupBody"></div></div>
-<div class="dlg" id="pairDlg" hidden role="dialog" aria-modal="true" aria-labelledby="pairT"><form class="panel" id="pairForm" style="display:grid;gap:10px"><h4 id="pairT" style="margin:0">Pair with your computer</h4><p class="small" id="pairP" style="margin:0">On your computer, open Cartridge Zone, go to <b>Console</b> and press <b>Pair a device</b>. Type the six digits it shows.</p><label>Code<input id="pairCode" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123456" style="font:700 28px/1.2 ui-monospace,Menlo,monospace;letter-spacing:.2em;text-align:center"></label><label>Name for this device<input id="pairName" maxlength="40"></label><p class="small" id="pairStatus" role="status" style="margin:0;min-height:1.3em"></p><div class="row"><button type="submit" class="go sm" id="pairGo">Pair</button><button type="button" class="ghost sm" id="pairClose">Not now</button></div></form></div>
+<div class="dlg" id="pairDlg" hidden role="dialog" aria-modal="true" aria-labelledby="pairT"><form class="panel" id="pairForm" style="display:grid;gap:10px"><h4 id="pairT" style="margin:0">Pair with your computer</h4><p class="small" id="pairP" style="margin:0">On your computer, open Igloo, go to <b>Console</b> and press <b>Pair a device</b>. Type the six digits it shows.</p><label>Code<input id="pairCode" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123456" style="font:700 28px/1.2 ui-monospace,Menlo,monospace;letter-spacing:.2em;text-align:center"></label><label>Name for this device<input id="pairName" maxlength="40"></label><p class="small" id="pairStatus" role="status" style="margin:0;min-height:1.3em"></p><div class="row"><button type="submit" class="go sm" id="pairGo">Pair</button><button type="button" class="ghost sm" id="pairClose">Not now</button></div></form></div>
 <div class="dlg" id="confirmDlg" hidden role="dialog" aria-modal="true" aria-labelledby="confirmT"><div class="panel" style="display:grid;gap:12px"><h4 id="confirmT" style="margin:0">Confirm</h4><p class="small" id="confirmP" style="margin:0"></p><div class="row"><button type="button" class="go sm" id="confirmOk">Restore profile</button><button type="button" class="ghost sm" id="confirmNo">Cancel</button></div></div></div>
 
 <script type="module" id="app">

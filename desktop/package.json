@@ -1,10 +1,10 @@
 {
-  "name": "cartridge-zone-desktop",
-  "productName": "Cartridge Zone",
+  "name": "igloo-desktop",
+  "productName": "Igloo",
   "version": "0.3.0",
   "private": true,
-  "description": "Cartridge Zone for your desktop: downloads and runs AI models on this computer, and shares them with your browser and phone.",
-  "author": "Cartridge Zone",
+  "description": "Igloo for your desktop: downloads and runs AI models on this computer, and shares them with your browser and phone.",
+  "author": "Igloo",
   "homepage": "https://cpaik.github.io/cartridge-zone/",
   "license": "MIT",
   "main": "main.cjs",
@@ -28,9 +28,9 @@
     "electron-builder": "^26.0.12"
   },
   "build": {
-    "appId": "zone.cartridge.desktop",
-    "productName": "Cartridge Zone",
-    "copyright": "Cartridge Zone contributors",
+    "appId": "io.github.cpaik.igloo",
+    "productName": "Igloo",
+    "copyright": "Igloo contributors",
     "directories": {"output": "dist", "buildResources": "build"},
     "files": ["main.cjs", "station.mjs", "catalog.mjs", "catalog.json", "engine.mjs", "hardware.mjs", "qr.mjs", "tunnel.mjs", "portmap.mjs", "THIRD-PARTY.md", "assets/**", "fonts/**"],
     "extraResources": [
@@ -40,10 +40,10 @@
     ],
     "publish": [{"provider": "github", "owner": "cpaik", "repo": "cartridge-zone"}],
     "mac": {"target": [{"target": "dmg", "arch": ["arm64"]}, {"target": "zip", "arch": ["arm64"]}], "category": "public.app-category.games", "darkModeSupport": true},
-    "dmg": {"title": "Cartridge Zone"},
+    "dmg": {"title": "Igloo"},
     "win": {"target": [{"target": "nsis", "arch": ["x64"]}]},
     "nsis": {"oneClick": true, "perMachine": false, "runAfterFinish": true, "deleteAppDataOnUninstall": false},
-    "linux": {"target": [{"target": "AppImage", "arch": ["x64"]}], "executableName": "cartridge-zone", "category": "Game", "synopsis": "Games voiced by AI that runs on your own computer"},
-    "artifactName": "Cartridge-Zone-${version}-${os}-${arch}.${ext}"
+    "linux": {"target": [{"target": "AppImage", "arch": ["x64"]}], "executableName": "igloo", "category": "Game", "synopsis": "Games voiced by AI that runs on your own computer"},
+    "artifactName": "Igloo-${version}-${os}-${arch}.${ext}"
   }
 }

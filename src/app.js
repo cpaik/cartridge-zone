@@ -52,7 +52,7 @@ const SFX = (() => {
 /* ---------- runtimes ----------
    A tier (pocket, desk, tower) is what carts ask for; the model filling that tier is the player's choice (src/models.js).
    "local" is the other thing the runtime selector can hold: the player's own OpenAI-compatible server (Ollama, LM Studio,
-   or the Cartridge Zone desktop app). Whatever runs there counts as Tower. */
+   or the Igloo desktop app). Whatever runs there counts as Tower. */
 const ORDER = [...TIER_ORDER, "local"];
 const S = {gpu:null, f16:true, engine:null, lib:null, appConfig:null, loaded:null, loadedModel:null, loading:false, cachedM:{}, busy:false, checked:false, lastTps:0, localModel:""};
 const isLocalRt = k => k === "local";
@@ -683,5 +683,5 @@ async function probe1(){
 let dl = null;
 (window.claude?.use ? Promise.resolve(window.claude.use("downloads")).catch(() => null) : Promise.resolve(null)).then(d => { dl = d; showDl(); });
 function showDl(){ $("#dlBtn").hidden = !(dl && PREVIEW); }
-$("#dlBtn").onclick = async () => { try { await dl.save({filename:"cartridge-zone.html", data:SRC}); toast("Saved. Serve it locally and open in Chrome"); } catch (e) { if (e?.code === "declined") return; if (e?.code === "rate_limited") return toast("One moment, then try again"); $("#dlBtn").hidden = true; toast("Downloads aren't available here"); } };
+$("#dlBtn").onclick = async () => { try { await dl.save({filename:"igloo.html", data:SRC}); toast("Saved. Serve it locally and open in Chrome"); } catch (e) { if (e?.code === "declined") return; if (e?.code === "rate_limited") return toast("One moment, then try again"); $("#dlBtn").hidden = true; toast("Downloads aren't available here"); } };
 

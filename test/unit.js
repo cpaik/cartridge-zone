@@ -17,7 +17,7 @@ function test(name, fn){
   console.log("  ✓", name);
 }
 
-console.log("Running Cartridge Zone unit tests...");
+console.log("Running Igloo unit tests...");
 
 // 1. Story flags & reactive beats
 test("social story flags gate follow-up rules and emit beats/notes", () => {
@@ -121,7 +121,7 @@ test("gameDoc injects strict CSP and SHIM before comments or early scripts", () 
   const tricky = '<!DOCTYPE html><!-- <head> --><script>window.stolen = window.fetch;</script><head><title>x</title></head><body>hi</body>';
   const doc = fn.gameDoc(tricky);
   const cspIdx = doc.indexOf("Content-Security-Policy");
-  const shimIdx = doc.indexOf("Object.defineProperty(window, \"cartridge\"");
+  const shimIdx = doc.indexOf("Object.defineProperty(window, name");
   const attackerIdx = doc.indexOf("window.stolen");
   assert.ok(cspIdx > 0 && cspIdx < attackerIdx, "CSP must appear before attacker script");
   assert.ok(shimIdx > 0 && shimIdx < attackerIdx, "SHIM must appear before attacker script");

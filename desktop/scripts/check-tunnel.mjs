@@ -15,16 +15,16 @@ import {findTunnel} from "../tunnel.mjs";
 import {vendorName} from "../engine.mjs";
 
 const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "vendor", "tunnel", vendorName());
-const bin = process.env.CZ_WIREPROXY || findTunnel([dir])?.bin;
+const bin = process.env.IGLOO_WIREPROXY || findTunnel([dir])?.bin;
 if (!bin){ console.error(`No WireGuard helper in ${dir}. Run: npm run engine`); process.exit(1); }
 const sleep = ms => new Promise(r => setTimeout(r, ms)), free = () => new Promise(r => { const x = net.createServer().listen(0, "127.0.0.1", () => { const p = x.address().port; x.close(() => r(p)); }); });
-const home = await fsp.mkdtemp(path.join(os.tmpdir(), "cz-wg-"));
+const home = await fsp.mkdtemp(path.join(os.tmpdir(), "igloo-wg-"));
 const S = await createStation({home, port: 0, mock: true, tunnelBin: bin, mockDelay: 1});
 const admin = async (p, body) => (await fetch(S.url + p, body ? {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify(body)} : {})).json();
 let phone = null, failed = false;
 const check = (name, ok, detail = "") => { console.log(`${ok ? "ok  " : "FAIL"} ${name}${detail ? "  " + detail : ""}`); if (!ok) failed = true; };
 try {
-  const start = await admin("/cz/pair/start", {via: "wireguard"}), local = await free(), conf = path.join(home, "phone.conf");
+  const start = await admin("/igloo/pair/start", {via: "wireguard"}), local = await free(), conf = path.join(home, "phone.conf");
   if (!start.wg?.profiles[0]) throw new Error("This machine has no network address to put in a profile.");
   // the phone's profile exactly as issued, pointed at this machine, plus a local door into the tunnel for this script to knock on
   await fsp.writeFile(conf, start.wg.profiles[0].conf.replace(/^Endpoint = .*$/m, `Endpoint = 127.0.0.1:${S.cfg.tunnel.port}`) + `\n[TCPClientTunnel]\nBindAddress = 127.0.0.1:${local}\nTarget = 10.177.17.1:80\n`, {mode: 0o600});
@@ -36,20 +36,20 @@ try {
     r.on("timeout", () => r.destroy(new Error("timed out"))); r.on("error", rej); r.end(data);
   });
   let hello = null;
-  for (let i = 0; i < 40 && !hello; i++){ try { hello = await req("/cz/hello"); } catch { await sleep(250); } }
+  for (let i = 0; i < 40 && !hello; i++){ try { hello = await req("/igloo/hello"); } catch { await sleep(250); } }
   if (!hello) throw new Error("The tunnel never carried a request.\n" + log.split("\n").slice(-8).join("\n"));
   check("a request crosses the tunnel and is nobody until paired", hello.status === 200 && hello.json.level === "none");
-  check("admin actions are refused through the tunnel", (await req("/cz/devices")).status === 403 && (await req("/cz/pair/start", {method: "POST"})).status === 403);
+  check("admin actions are refused through the tunnel", (await req("/igloo/devices")).status === 403 && (await req("/igloo/pair/start", {method: "POST"})).status === 403);
   check("the page loads through the tunnel", await req("/").then(r => r.status === 200 && r.bytes > 100000));
-  const o = {origin: "http://10.177.17.1"}, paired = await req("/cz/pair", {method: "POST", headers: o, body: {key: S.state.pair.key, name: "Test phone"}});
+  const o = {origin: "http://10.177.17.1"}, paired = await req("/igloo/pair", {method: "POST", headers: o, body: {key: S.state.pair.key, name: "Test phone"}});
   const auth = {...o, authorization: "Bearer " + paired.json?.token};
-  check("the phone pairs through the tunnel", paired.status === 200 && (await req("/cz/hello", {headers: auth})).json.level === "play");
+  check("the phone pairs through the tunnel", paired.status === 200 && (await req("/igloo/hello", {headers: auth})).json.level === "play");
   const ask = await req("/ask", {method: "POST", headers: auth, body: {prompt: "Say hello."}});
   check("a line comes back through the tunnel", ask.status === 200 && !!ask.json.text, JSON.stringify(ask.json?.text || ""));
   const big = await req("/v1/chat/completions", {method: "POST", headers: auth, body: {messages: [{role: "user", content: "x".repeat(200000)}]}});
   check("a 200 KB request (many packets) survives", big.status === 200 && !!big.json.choices);
-  await fetch(S.url + "/cz/devices/" + (await admin("/cz/devices")).devices[0].id, {method: "DELETE"});
-  let after; try { after = (await req("/cz/hello", {headers: auth})).status; } catch { after = 0; }
+  await fetch(S.url + "/igloo/devices/" + (await admin("/igloo/devices")).devices[0].id, {method: "DELETE"});
+  let after; try { after = (await req("/igloo/hello", {headers: auth})).status; } catch { after = 0; }
   check("a removed phone can no longer get through", after !== 200, after ? `(status ${after})` : "(no route)");
 } catch (e) { console.error(e.message); failed = true; }
 finally { phone?.kill(); await S.close(); await fsp.rm(home, {recursive: true, force: true}); }

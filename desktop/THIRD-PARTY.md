@@ -1,4 +1,4 @@
-# Software shipped inside the Cartridge Zone app
+# Software shipped inside the Igloo app
 
 | What | Used for | Licence |
 | --- | --- | --- |
@@ -8,7 +8,7 @@
 | [Electron](https://www.electronjs.org/) | The app window | MIT. `LICENSE.electron.txt` and `LICENSES.chromium.html` are in the app's folder. |
 | Barlow, Barlow Condensed, Bungee | The app's typefaces | SIL Open Font License 1.1 (`fonts/OFL-*.txt`) |
 
-"WireGuard" is a registered trademark of Jason A. Donenfeld. Cartridge Zone is not affiliated with or endorsed by the WireGuard project.
+"WireGuard" is a registered trademark of Jason A. Donenfeld. Igloo is not affiliated with or endorsed by the WireGuard project.
 
 ISC licence, as it applies to wireproxy:
 

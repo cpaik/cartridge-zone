@@ -1,14 +1,14 @@
-/* Cartridge Zone SDK: one file, no build step, no API key.
+/* Igloo SDK: one file, no build step, no API key.
 
-     <script src="cartridge.js"></script>
+     <script src="igloo.js"></script>
      <script>
-       const line = await cartridge.chat([{role: "user", content: "Greet the hero."}]);
+       const line = await igloo.chat([{role: "user", content: "Greet the hero."}]);
      </script>
 
    The same calls work wherever the game runs:
-     - Inside Cartridge Zone (uploaded, or on the community shelf), the platform has already put `cartridge` on the
+     - Inside Igloo (uploaded, or on the community shelf), the platform has already put `igloo` on the
        page and this file does nothing. The model is whichever one the player is running.
-     - On its own (your dev server, or the game opened from the desktop app), the calls go to the Cartridge Zone
+     - On its own (your dev server, or the game opened from the desktop app), the calls go to the Igloo
        desktop app on this computer: http://127.0.0.1:7717. A page served from localhost needs no pairing.
 
    The words always come from a model on the player's own machine. There is nothing to sign up for and no bill.
@@ -17,32 +17,32 @@
      POST http://127.0.0.1:7717/v1/chat/completions      (any OpenAI SDK, baseURL "http://127.0.0.1:7717/v1", any key)
      POST http://127.0.0.1:7717/ask  {"prompt": "..."}   ->  {"text": "..."}      (for engines where JSON is a chore) */
 (() => {
-  if (typeof window === "undefined" || window.cartridge) return;
+  if (typeof window === "undefined" || window.igloo) return;
   const cfg = {base: "http://127.0.0.1:7717", token: ""};
-  // Loaded straight from the desktop app (<script src="http://127.0.0.1:7717/sdk/cartridge.js">)? Then that is where to talk.
-  try { const u = new URL(document.currentScript.src); if (u.protocol === "http:" && u.pathname === "/sdk/cartridge.js") cfg.base = u.origin; } catch {}
-  try { const saved = JSON.parse(localStorage.getItem("cartridge-sdk") || "{}"); if (saved.base) cfg.base = saved.base; if (saved.token) cfg.token = saved.token; } catch {}
+  // Loaded straight from the desktop app (<script src="http://127.0.0.1:7717/sdk/igloo.js">)? Then that is where to talk.
+  try { const u = new URL(document.currentScript.src); if (u.protocol === "http:" && u.pathname === "/sdk/igloo.js") cfg.base = u.origin; } catch {}
+  try { const saved = JSON.parse(localStorage.getItem("igloo-sdk") || "{}"); if (saved.base) cfg.base = saved.base; if (saved.token) cfg.token = saved.token; } catch {}
   const fail = (message, code, status) => Object.assign(new Error(message), {code, status});
   const headers = body => ({...(body ? {"Content-Type": "application/json"} : {}), ...(cfg.token ? {Authorization: "Bearer " + cfg.token} : {})});
   async function call(path, body, signal){
     let r;
     try { r = await fetch(cfg.base + path, {method: body ? "POST" : "GET", headers: headers(body), body: body ? JSON.stringify(body) : undefined, signal}); }
-    catch (e) { if (e?.name === "AbortError") throw e; throw fail("Cartridge Zone isn't running on this computer. Start the desktop app and try again.", "offline", 0); }
+    catch (e) { if (e?.name === "AbortError") throw e; throw fail("Igloo isn't running on this computer. Start the desktop app and try again.", "offline", 0); }
     if (r.ok && body?.stream) return r;
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw fail(j.error?.message || `Cartridge Zone answered ${r.status}.`, j.error?.code || "error", r.status);
+    if (!r.ok) throw fail(j.error?.message || `Igloo answered ${r.status}.`, j.error?.code || "error", r.status);
     return j;
   }
   const loose = s => JSON.parse(String(s || "").trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, ""));
-  const store = k => "cartridge-save:" + location.pathname + ":" + k;
+  const store = k => "igloo-save:" + location.pathname + ":" + k;
 
   const api = {
     get baseURL(){ return cfg.base + "/v1"; },
     standalone: true,
-    /* Point at a different address, or at a computer you've paired with: cartridge.connect({base, token}). */
-    connect(o = {}){ if (o.base) cfg.base = String(o.base).replace(/\/+$/, ""); if ("token" in o) cfg.token = o.token || ""; try { localStorage.setItem("cartridge-sdk", JSON.stringify(cfg)); } catch {} return api; },
+    /* Point at a different address, or at a computer you've paired with: igloo.connect({base, token}). */
+    connect(o = {}){ if (o.base) cfg.base = String(o.base).replace(/\/+$/, ""); if ("token" in o) cfg.token = o.token || ""; try { localStorage.setItem("igloo-sdk", JSON.stringify(cfg)); } catch {} return api; },
     /* Is the desktop app there, and is a model running? -> {ready, model, runtime, level} */
-    async info(){ try { const h = await call("/cz/hello"); return {ready: !!h.running && h.level !== "none", model: h.running, runtime: "local", provider: "desktop", level: h.level, name: h.name}; } catch (e) { return {ready: false, model: null, runtime: null, provider: "desktop", level: "none", error: e.message}; } },
+    async info(){ try { const h = await call("/igloo/hello"); return {ready: !!h.running && h.level !== "none", model: h.running, runtime: "local", provider: "desktop", level: h.level, name: h.name}; } catch (e) { return {ready: false, model: null, runtime: null, provider: "desktop", level: "none", error: e.message}; } },
     /* messages in, the reply text out */
     async chat(messages, opts = {}){ const {signal, ...rest} = opts; const j = await call("/v1/chat/completions", {messages, ...rest}, signal); return j.choices[0].message.content; },
     /* messages in, an object out; pass a JSON schema and the model is held to it */
@@ -56,7 +56,7 @@
       const out = await api.json([{role: "system", content: sys}, {role: "user", content: String(text || "").slice(0, 2000)}], {type: "object", properties: {label: {type: "string", enum: list}}, required: ["label"]}, {temperature: 0.1, max_tokens: 40, ...rest});
       return list.includes(out?.label) ? out : {label: list[0]};
     },
-    /* for await (const piece of cartridge.stream(messages)) ... */
+    /* for await (const piece of igloo.stream(messages)) ... */
     async *stream(messages, opts = {}){
       const {signal, ...rest} = opts;
       const r = await call("/v1/chat/completions", {messages, ...rest, stream: true}, signal), reader = r.body.getReader(), dec = new TextDecoder();
@@ -90,5 +90,5 @@
     speak: async () => ({spoken: false, standalone: true}),
     voices: async () => ({engine: "off", voices: []})
   };
-  Object.defineProperty(window, "cartridge", {value: Object.freeze(api), writable: false, configurable: false});
+  Object.defineProperty(window, "igloo", {value: Object.freeze(api), writable: false, configurable: false});
 })();

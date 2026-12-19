@@ -10,8 +10,8 @@ import {TUNNEL, fetchTunnel, findTunnel} from "../tunnel.mjs";
 const a = process.argv.slice(2), val = k => { const i = a.indexOf(k); return i >= 0 ? a[i + 1] : undefined; };
 const platform = val("--platform") || process.platform, arch = val("--arch") || process.arch, soft = a.includes("--if-missing");
 const T = a.includes("--tunnel")
-  ? {dir: "tunnel", pin: TUNNEL, fetch: fetchTunnel, find: findTunnel, env: "CZ_WIREPROXY", name: "WireGuard helper (wireproxy)"}
-  : {dir: "engine", pin: ENGINE, fetch: fetchEngine, find: findEngine, env: "CZ_LLAMA_SERVER", name: "llama.cpp"};
+  ? {dir: "tunnel", pin: TUNNEL, fetch: fetchTunnel, find: findTunnel, env: "IGLOO_WIREPROXY", name: "WireGuard helper (wireproxy)"}
+  : {dir: "engine", pin: ENGINE, fetch: fetchEngine, find: findEngine, env: "IGLOO_LLAMA_SERVER", name: "llama.cpp"};
 const dest = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "vendor", T.dir, vendorName(platform, arch));
 if (soft && (T.find([dest], platform) || process.env[T.env])) process.exit(0);
 if (!T.pin.builds[`${platform}-${arch}`]){

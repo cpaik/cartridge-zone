@@ -49,7 +49,7 @@ const hfServer = http.createServer(async (req, res) => {
 await new Promise(r => hfServer.listen(0, "127.0.0.1", r));
 const hf = `http://127.0.0.1:${hfServer.address().port}`;
 
-const home = await fsp.mkdtemp(path.join(os.tmpdir(), "cz-station-"));
+const home = await fsp.mkdtemp(path.join(os.tmpdir(), "igloo-station-"));
 await fsp.writeFile(path.join(home, "station.json"), JSON.stringify({custom: [
   {key: "tiny", tier: "pocket", name: "Tiny", by: "test", repo: "test/Tiny-GGUF", gb: 0.1, think: true, custom: true},
   {key: "bad", tier: "pocket", name: "Bad", by: "test", repo: "test/Bad-GGUF", gb: 0.1, custom: true}]}));
@@ -94,74 +94,74 @@ test("pure: catalog", () => {
 });
 
 test("this computer's own page is admin; a stranger is nobody", async () => {
-  const hello = await call("/cz/hello"); assert.equal(hello.json.level, "admin"); assert.equal(hello.json.app, "cartridge-zone-station");
-  assert.equal((await call("/cz/hello", {headers: {origin: base}})).json.level, "admin", "the page itself, same origin");
-  assert.equal((await call("/cz/hello", {headers: {"sec-fetch-site": "cross-site"}})).json.level, "none", "a cross-site request without an Origin header");
-  const evil = await call("/cz/status", {headers: {origin: "https://evil.example"}}); assert.equal(evil.status, 403); assert.equal(evil.headers.get("access-control-allow-origin"), null);
-  assert.equal((await call("/cz/pair/start", {method: "POST", headers: {origin: "https://evil.example"}})).status, 403);
-  assert.equal((await call("/cz/hello", {headers: {origin: "null"}})).status, 403, "sandboxed frames and file pages have origin null");
-  const rebind = await new Promise(res => http.get({host: "127.0.0.1", port: station.port, path: "/cz/hello", headers: {host: "evil.example"}}, r => { r.resume(); res(r.statusCode); }));
+  const hello = await call("/igloo/hello"); assert.equal(hello.json.level, "admin"); assert.equal(hello.json.app, "igloo-station");
+  assert.equal((await call("/igloo/hello", {headers: {origin: base}})).json.level, "admin", "the page itself, same origin");
+  assert.equal((await call("/igloo/hello", {headers: {"sec-fetch-site": "cross-site"}})).json.level, "none", "a cross-site request without an Origin header");
+  const evil = await call("/igloo/status", {headers: {origin: "https://evil.example"}}); assert.equal(evil.status, 403); assert.equal(evil.headers.get("access-control-allow-origin"), null);
+  assert.equal((await call("/igloo/pair/start", {method: "POST", headers: {origin: "https://evil.example"}})).status, 403);
+  assert.equal((await call("/igloo/hello", {headers: {origin: "null"}})).status, 403, "sandboxed frames and file pages have origin null");
+  const rebind = await new Promise(res => http.get({host: "127.0.0.1", port: station.port, path: "/igloo/hello", headers: {host: "evil.example"}}, r => { r.resume(); res(r.statusCode); }));
   assert.equal(rebind, 421, "DNS rebinding: wrong host name");
   const pre = await fetch(base + "/v1/chat/completions", {method: "OPTIONS", headers: {origin: "https://evil.example", "access-control-request-method": "POST"}}); assert.equal(pre.status, 403);
 });
 test("the hosted site may talk, but only after pairing", async () => {
   const o = {origin: "https://cpaik.github.io"};
-  const hello = await call("/cz/hello", {headers: o}); assert.equal(hello.json.level, "none"); assert.equal(hello.headers.get("access-control-allow-origin"), o.origin);
+  const hello = await call("/igloo/hello", {headers: o}); assert.equal(hello.json.level, "none"); assert.equal(hello.headers.get("access-control-allow-origin"), o.origin);
   const pre = await fetch(base + "/v1/chat/completions", {method: "OPTIONS", headers: {...o, "access-control-request-method": "POST", "access-control-request-private-network": "true"}});
   assert.equal(pre.status, 204); assert.equal(pre.headers.get("access-control-allow-private-network"), "true");
   assert.equal((await call("/v1/models", {headers: o})).status, 401);
-  assert.equal((await call("/cz/pair", {method: "POST", headers: o, body: {code: "123456"}})).status, 410, "no code is waiting");
-  const start = await call("/cz/pair/start", {method: "POST"}); assert.match(start.json.code, /^\d{6}$/);
+  assert.equal((await call("/igloo/pair", {method: "POST", headers: o, body: {code: "123456"}})).status, 410, "no code is waiting");
+  const start = await call("/igloo/pair/start", {method: "POST"}); assert.match(start.json.code, /^\d{6}$/);
   const wrong = start.json.code === "000000" ? "111111" : "000000";
-  assert.equal((await call("/cz/pair", {method: "POST", headers: o, body: {code: wrong}})).status, 401);
-  const ok = await call("/cz/pair", {method: "POST", headers: o, body: {code: start.json.code, name: "Kitchen <b>tablet</b>"}});
+  assert.equal((await call("/igloo/pair", {method: "POST", headers: o, body: {code: wrong}})).status, 401);
+  const ok = await call("/igloo/pair", {method: "POST", headers: o, body: {code: start.json.code, name: "Kitchen <b>tablet</b>"}});
   assert.equal(ok.status, 200); assert.ok(ok.json.token.length > 30); assert.equal(ok.json.device.name, "Kitchen btablet/b");
-  assert.equal((await call("/cz/pair", {method: "POST", headers: o, body: {code: start.json.code}})).status, 410, "a code pairs one device");
+  assert.equal((await call("/igloo/pair", {method: "POST", headers: o, body: {code: start.json.code}})).status, 410, "a code pairs one device");
   const auth = {...o, authorization: "Bearer " + ok.json.token};
-  assert.equal((await call("/cz/hello", {headers: auth})).json.level, "play");
+  assert.equal((await call("/igloo/hello", {headers: auth})).json.level, "play");
   assert.equal((await call("/v1/models", {headers: auth})).status, 200);
-  assert.equal((await call("/cz/pair/start", {method: "POST", headers: auth})).status, 403, "a paired device can't mint codes");
-  assert.equal((await call("/cz/models/install", {method: "POST", headers: auth, body: {key: "tiny"}})).status, 403, "or install models");
+  assert.equal((await call("/igloo/pair/start", {method: "POST", headers: auth})).status, 403, "a paired device can't mint codes");
+  assert.equal((await call("/igloo/models/install", {method: "POST", headers: auth, body: {key: "tiny"}})).status, 403, "or install models");
   assert.ok(!JSON.stringify(station.cfg.devices).includes(ok.json.token), "only a hash of the token is kept");
-  const devs = await call("/cz/devices"); assert.equal(devs.json.devices.length, 1);
-  await call("/cz/devices/" + devs.json.devices[0].id, {method: "DELETE"});
+  const devs = await call("/igloo/devices"); assert.equal(devs.json.devices.length, 1);
+  await call("/igloo/devices/" + devs.json.devices[0].id, {method: "DELETE"});
   assert.equal((await call("/v1/models", {headers: auth})).status, 401, "revoked");
 });
 test("five wrong codes burn the code", async () => {
-  const start = await call("/cz/pair/start", {method: "POST"}), wrong = start.json.code === "000000" ? "111111" : "000000";
-  for (let i = 0; i < 5; i++) assert.equal((await call("/cz/pair", {method: "POST", body: {code: wrong}})).status, 401);
-  assert.equal((await call("/cz/pair", {method: "POST", body: {code: start.json.code}})).status, 410);
+  const start = await call("/igloo/pair/start", {method: "POST"}), wrong = start.json.code === "000000" ? "111111" : "000000";
+  for (let i = 0; i < 5; i++) assert.equal((await call("/igloo/pair", {method: "POST", body: {code: wrong}})).status, 401);
+  assert.equal((await call("/igloo/pair", {method: "POST", body: {code: start.json.code}})).status, 410);
 });
 test("a developer's page on localhost can play without pairing", async () => {
   const o = {origin: "http://localhost:5173"};
-  assert.equal((await call("/cz/hello", {headers: o})).json.level, "play");
-  assert.equal((await call("/cz/pair/start", {method: "POST", headers: o})).status, 403);
+  assert.equal((await call("/igloo/hello", {headers: o})).json.level, "play");
+  assert.equal((await call("/igloo/pair/start", {method: "POST", headers: o})).status, 403);
 });
 
 test("install: downloads the Q4 file, verifies it, and resumes a cut-off download", async () => {
   assert.equal((await call("/v1/chat/completions", {method: "POST", body: {messages: [{role: "user", content: "hi"}]}})).json.error.code, "no_model");
   cutAfter = 120000;
-  await call("/cz/models/install", {method: "POST", body: {key: "tiny"}});
-  const failed = await until(async () => { const d = (await call("/cz/status")).json.downloads.tiny; return d?.error ? d : null; });
+  await call("/igloo/models/install", {method: "POST", body: {key: "tiny"}});
+  const failed = await until(async () => { const d = (await call("/igloo/status")).json.downloads.tiny; return d?.error ? d : null; });
   assert.match(failed.error, /incomplete|terminated|aborted|closed|socket/i);
   const part = path.join(home, "models", "tiny", "tiny-Q4_K_M.gguf.part"); const got = fs.statSync(part).size; assert.ok(got > 0 && got < WEIGHTS.length, "the partial file is kept");
-  await call("/cz/models/install", {method: "POST", body: {key: "tiny"}});
-  await until(async () => (await call("/cz/models")).json.models.find(m => m.key === "tiny").installed);
+  await call("/igloo/models/install", {method: "POST", body: {key: "tiny"}});
+  await until(async () => (await call("/igloo/models")).json.models.find(m => m.key === "tiny").installed);
   assert.ok(hfLog.some(l => l.includes(`bytes=${got}-`)), "the second try asked only for the missing bytes");
   assert.ok(fs.readFileSync(path.join(home, "models", "tiny", "tiny-Q4_K_M.gguf")).equals(WEIGHTS));
   assert.ok(!hfLog.some(l => l.includes("Q8_0.gguf") && l.startsWith("GET /test")), "the larger quantization was never fetched");
 });
 test("install: a file that fails its checksum is thrown away", async () => {
-  await call("/cz/models/install", {method: "POST", body: {key: "bad"}});
-  const d = await until(async () => { const x = (await call("/cz/status")).json.downloads.bad; return x?.error ? x : null; });
+  await call("/igloo/models/install", {method: "POST", body: {key: "bad"}});
+  const d = await until(async () => { const x = (await call("/igloo/status")).json.downloads.bad; return x?.error ? x : null; });
   assert.match(d.error, /checksum/); assert.ok(!fs.existsSync(path.join(home, "models", "bad", "bad-Q4_K_M.gguf")));
-  assert.equal((await call("/cz/models")).json.models.find(m => m.key === "bad").installed, false);
-  assert.equal((await call("/cz/models/install", {method: "POST", body: {key: "nope"}})).status, 404);
+  assert.equal((await call("/igloo/models")).json.models.find(m => m.key === "bad").installed, false);
+  assert.equal((await call("/igloo/models/install", {method: "POST", body: {key: "nope"}})).status, 404);
 });
 
 test("run: starts llama-server, waits for it, and proxies chat", async () => {
-  assert.equal((await call("/cz/run", {method: "POST", body: {key: "bad"}})).status, 404, "not installed");
-  const run = await call("/cz/run", {method: "POST", body: {key: "tiny"}}); assert.equal(run.status, 200); assert.equal(run.json.running.key, "tiny");
+  assert.equal((await call("/igloo/run", {method: "POST", body: {key: "bad"}})).status, 404, "not installed");
+  const run = await call("/igloo/run", {method: "POST", body: {key: "tiny"}}); assert.equal(run.status, 200); assert.equal(run.json.running.key, "tiny");
   const models = await call("/v1/models"); assert.deepEqual(models.json.data.map(m => [m.id, m.ready]), [["tiny", true]]);
   const r = await call("/v1/chat/completions", {method: "POST", body: {model: "whatever", messages: [{role: "user", content: "hi"}], extra_body: {enable_thinking: false}}});
   assert.equal(r.json.choices[0].message.content, "Spoken by the fake llama server.");
@@ -181,7 +181,7 @@ test("chat: one generation at a time, in order", async () => {
   const t0 = Date.now(), order = [];
   await Promise.all([1, 2, 3].map(async i => { await sleep(i * 15); await sse(await call("/v1/chat/completions", {raw: true, method: "POST", body: {stream: true, messages: [{role: "user", content: "n" + i}]}})); order.push(i); }));
   assert.deepEqual(order, [1, 2, 3]); assert.ok(Date.now() - t0 >= 60, "three streams of five words did not overlap");
-  assert.equal((await call("/cz/status")).json.waiting, 0);
+  assert.equal((await call("/igloo/status")).json.waiting, 0);
 });
 test("chat: bad requests are refused before they reach the model", async () => {
   assert.equal((await call("/v1/chat/completions", {method: "POST", body: {messages: "hi"}})).status, 400);
@@ -194,17 +194,17 @@ test("/ask: one prompt in, text out; with a schema, data out", async () => {
   const b = await call("/ask", {method: "POST", body: {prompt: "Mood?", schema: {type: "object", properties: {mood: {type: "string", enum: ["happy", "sad"]}}}}});
   assert.deepEqual(b.json.data, {mood: "happy"});
   assert.equal((await call("/ask", {method: "POST", body: {}})).status, 400);
-  assert.equal((await call("/cz/models")).json.models.find(m => m.key === "tiny").tps, 33, "the speed the engine reported is remembered per model");
-  assert.equal((await call("/cz/status")).json.tps, 33);
+  assert.equal((await call("/igloo/models")).json.models.find(m => m.key === "tiny").tps, 33, "the speed the engine reported is remembered per model");
+  assert.equal((await call("/igloo/status")).json.tps, 33);
 });
 test("run: a model that dies while loading reports why, and the station stays up", async () => {
   const dir = path.join(home, "models", "broken"); await fsp.mkdir(dir, {recursive: true});
   await fsp.writeFile(path.join(dir, "broken.gguf"), "x"); await fsp.writeFile(path.join(dir, "model.json"), JSON.stringify({files: ["broken.gguf"], size: 1}));
   station.cfg.custom.push({key: "broken", tier: "pocket", name: "Broken", by: "test", repo: "test/Broken-GGUF", custom: true});
-  const r = await call("/cz/run", {method: "POST", body: {key: "broken"}});
+  const r = await call("/igloo/run", {method: "POST", body: {key: "broken"}});
   assert.equal(r.status, 500); assert.match(r.json.error.message, /stopped while loading.*failed to load model/);
-  const s = (await call("/cz/status")).json; assert.equal(s.running, null); assert.equal(s.starting, null);
-  assert.equal((await call("/cz/run", {method: "POST", body: {key: "tiny"}})).status, 200, "the good model still starts afterwards");
+  const s = (await call("/igloo/status")).json; assert.equal(s.running, null); assert.equal(s.starting, null);
+  assert.equal((await call("/igloo/run", {method: "POST", body: {key: "tiny"}})).status, 200, "the good model still starts afterwards");
 });
 test("an existing server (Ollama, LM Studio) can be the backend", async () => {
   const seen = [];
@@ -215,51 +215,51 @@ test("an existing server (Ollama, LM Studio) can be the backend", async () => {
   });
   await new Promise(r => ollama.listen(0, "127.0.0.1", r));
   const u = `http://127.0.0.1:${ollama.address().port}/v1`;
-  assert.deepEqual((await call("/cz/server", {method: "POST", body: {url: u, key: "sk-local"}})).json.models, ["muse-glimmer:30b", "llama3.2:1b"]);
-  const list = (await call("/cz/models")).json.models; assert.equal(list.find(m => m.key === "ext:muse-glimmer:30b").tier, "studio");
-  await call("/cz/run", {method: "POST", body: {key: "ext:muse-glimmer:30b"}});
+  assert.deepEqual((await call("/igloo/server", {method: "POST", body: {url: u, key: "sk-local"}})).json.models, ["muse-glimmer:30b", "llama3.2:1b"]);
+  const list = (await call("/igloo/models")).json.models; assert.equal(list.find(m => m.key === "ext:muse-glimmer:30b").tier, "studio");
+  await call("/igloo/run", {method: "POST", body: {key: "ext:muse-glimmer:30b"}});
   const r = await call("/v1/chat/completions", {method: "POST", body: {messages: [{role: "user", content: "hi"}], extra_body: {enable_thinking: false}}});
   assert.equal(r.json.choices[0].message.content, "From the other server."); assert.ok(r.json.usage.extra.decode_tokens_per_s > 0);
   assert.equal(seen[0].auth, "Bearer sk-local"); assert.equal(seen[0].body.model, "muse-glimmer:30b"); assert.ok(!("extra_body" in seen[0].body) && !("chat_template_kwargs" in seen[0].body));
-  assert.equal((await call("/cz/status")).json.running.kind, "server");
-  assert.equal((await call("/cz/server", {method: "POST", body: {url: "not a url"}})).status, 400);
-  await call("/cz/server", {method: "POST", body: {url: ""}}); ollama.close();
-  assert.equal((await call("/cz/status")).json.running, null, "dropping the server stops using its model");
+  assert.equal((await call("/igloo/status")).json.running.kind, "server");
+  assert.equal((await call("/igloo/server", {method: "POST", body: {url: "not a url"}})).status, 400);
+  await call("/igloo/server", {method: "POST", body: {url: ""}}); ollama.close();
+  assert.equal((await call("/igloo/status")).json.running, null, "dropping the server stops using its model");
 });
 test("library: carts and games are kept on disk", async () => {
-  assert.equal((await call("/cz/library", {method: "POST", body: {id: "../evil", kind: "cart", cart: {}}})).status, 400);
-  await call("/cz/library", {method: "POST", body: {id: "my-cart", kind: "cart", title: "My cart", cart: {v: 3, title: "My cart"}}});
-  await call("/cz/library", {method: "POST", body: {id: "my-game", kind: "game", title: "My game", html: "<h1>hi</h1>"}});
-  const list = (await call("/cz/library")).json.items; assert.deepEqual(list.map(i => i.id).sort(), ["my-cart", "my-game"]); assert.ok(!("html" in list[0]));
-  assert.equal((await call("/cz/library/my-game")).json.html, "<h1>hi</h1>");
-  assert.equal((await call("/cz/library", {method: "POST", headers: {origin: "http://localhost:5173"}, body: {id: "x", kind: "cart", cart: {}}})).status, 403, "only the app itself writes");
-  await call("/cz/library/my-game", {method: "DELETE"}); assert.equal((await call("/cz/library/my-game")).status, 404);
+  assert.equal((await call("/igloo/library", {method: "POST", body: {id: "../evil", kind: "cart", cart: {}}})).status, 400);
+  await call("/igloo/library", {method: "POST", body: {id: "my-cart", kind: "cart", title: "My cart", cart: {v: 3, title: "My cart"}}});
+  await call("/igloo/library", {method: "POST", body: {id: "my-game", kind: "game", title: "My game", html: "<h1>hi</h1>"}});
+  const list = (await call("/igloo/library")).json.items; assert.deepEqual(list.map(i => i.id).sort(), ["my-cart", "my-game"]); assert.ok(!("html" in list[0]));
+  assert.equal((await call("/igloo/library/my-game")).json.html, "<h1>hi</h1>");
+  assert.equal((await call("/igloo/library", {method: "POST", headers: {origin: "http://localhost:5173"}, body: {id: "x", kind: "cart", cart: {}}})).status, 403, "only the app itself writes");
+  await call("/igloo/library/my-game", {method: "DELETE"}); assert.equal((await call("/igloo/library/my-game")).status, 404);
 });
 test("the page and game files are served; game files can't act as the app", async () => {
-  const page = await fetch(base + "/"); assert.equal(page.status, 200); assert.match(await page.text(), /Cartridge Zone/i);
+  const page = await fetch(base + "/"); assert.equal(page.status, 200); assert.match(await page.text(), /Igloo/i);
   const game = await fetch(base + "/games/zoltar.html"); assert.equal(game.status, 200); assert.match(game.headers.get("content-security-policy"), /^sandbox/);
   assert.equal((await fetch(base + "/games/%2e%2e/desktop/station.mjs")).status, 404);
   assert.equal((await fetch(base + "/desktop/station.mjs")).status, 404);
-  assert.equal((await fetch(base + "/sdk/cartridge.js")).status, 200);
+  assert.equal((await fetch(base + "/sdk/igloo.js")).status, 200);
 });
 test("phone play: other devices reach it only while it's switched on, and must pair", async () => {
   const ip = lanAddresses()[0]; if (!ip) return console.log("     (no network interface here; skipped)");
   const lan = `http://${ip}:${station.port}`;
-  await call("/cz/run", {method: "POST", body: {key: "tiny"}});
-  await assert.rejects(fetch(lan + "/cz/hello"), "closed until switched on");
-  const on = await call("/cz/lan", {method: "POST", body: {on: true}}); assert.deepEqual(on.json.lan, {on: true, urls: [lan]});
-  const hello = await (await fetch(lan + "/cz/hello")).json(); assert.equal(hello.level, "none", "another device is nobody until paired");
+  await call("/igloo/run", {method: "POST", body: {key: "tiny"}});
+  await assert.rejects(fetch(lan + "/igloo/hello"), "closed until switched on");
+  const on = await call("/igloo/lan", {method: "POST", body: {on: true}}); assert.deepEqual(on.json.lan, {on: true, urls: [lan]});
+  const hello = await (await fetch(lan + "/igloo/hello")).json(); assert.equal(hello.level, "none", "another device is nobody until paired");
   assert.equal((await fetch(lan + "/")).status, 200, "it can load the page");
-  assert.equal((await fetch(lan + "/cz/pair/start", {method: "POST"})).status, 403);
-  const start = await call("/cz/pair/start", {method: "POST"}); assert.deepEqual(start.json.urls, [lan]);
-  const paired = await (await fetch(lan + "/cz/pair", {method: "POST", headers: {"content-type": "application/json", origin: lan}, body: JSON.stringify({code: start.json.code, name: "Phone"})})).json();
+  assert.equal((await fetch(lan + "/igloo/pair/start", {method: "POST"})).status, 403);
+  const start = await call("/igloo/pair/start", {method: "POST"}); assert.deepEqual(start.json.urls, [lan]);
+  const paired = await (await fetch(lan + "/igloo/pair", {method: "POST", headers: {"content-type": "application/json", origin: lan}, body: JSON.stringify({code: start.json.code, name: "Phone"})})).json();
   const r = await fetch(lan + "/v1/chat/completions", {method: "POST", headers: {"content-type": "application/json", origin: lan, authorization: "Bearer " + paired.token}, body: JSON.stringify({messages: [{role: "user", content: "hi"}]})});
   assert.equal((await r.json()).choices[0].message.content, "Spoken by the fake llama server.");
-  await call("/cz/lan", {method: "POST", body: {on: false}});
-  await assert.rejects(fetch(lan + "/cz/hello"));
+  await call("/igloo/lan", {method: "POST", body: {on: false}});
+  await assert.rejects(fetch(lan + "/igloo/hello"));
 });
 test("removing a model stops it and deletes its files; settings survive a restart", async () => {
-  const r = await call("/cz/models/tiny", {method: "DELETE"}); assert.equal(r.json.running, null);
+  const r = await call("/igloo/models/tiny", {method: "DELETE"}); assert.equal(r.json.running, null);
   assert.ok(!fs.existsSync(path.join(home, "models", "tiny")));
   const saved = JSON.parse(fs.readFileSync(path.join(home, "station.json"), "utf8"));
   assert.equal(saved.devices.length, 1); assert.equal(saved.devices[0].name, "Phone"); assert.equal(saved.last, "tiny");
@@ -379,37 +379,37 @@ test("the app's page: its own look from the first paint, and fonts from this com
   assert.equal((await fetch(base + "/fonts/..%2fstation.mjs")).status, 404);
 });
 test("pairing by QR: the link's one-time key pairs a phone with nothing typed, once", async () => {
-  const start = await call("/cz/pair/start", {method: "POST", body: {lan: true}}), key = station.state.pair.key, o = {origin: "https://cpaik.github.io"};
+  const start = await call("/igloo/pair/start", {method: "POST", body: {lan: true}}), key = station.state.pair.key, o = {origin: "https://cpaik.github.io"};
   assert.ok(key.length >= 20);
   if (start.json.link){   // needs a network interface
     assert.equal(start.json.link, `${start.json.urls[0]}/#pair=${key}`); assert.match(start.json.qr, /^<svg /);
-    assert.equal((await call("/cz/status")).json.lan.on, true, "asking for a phone link switches phone play on");
+    assert.equal((await call("/igloo/status")).json.lan.on, true, "asking for a phone link switches phone play on");
   }
-  const bad = await call("/cz/pair", {method: "POST", headers: o, body: {key: "x".repeat(22)}}); assert.equal(bad.status, 401); assert.match(bad.json.error.message, /expired/);
-  const ok = await call("/cz/pair", {method: "POST", headers: o, body: {key, name: "Pixel"}}); assert.equal(ok.status, 200);
-  assert.equal((await call("/cz/hello", {headers: {...o, authorization: "Bearer " + ok.json.token}})).json.level, "play");
-  assert.equal((await call("/cz/pair", {method: "POST", headers: o, body: {key}})).status, 410, "the same link doesn't pair a second device");
-  await call("/cz/lan", {method: "POST", body: {on: false}}); await call("/cz/devices/" + ok.json.device.id, {method: "DELETE"});
+  const bad = await call("/igloo/pair", {method: "POST", headers: o, body: {key: "x".repeat(22)}}); assert.equal(bad.status, 401); assert.match(bad.json.error.message, /expired/);
+  const ok = await call("/igloo/pair", {method: "POST", headers: o, body: {key, name: "Pixel"}}); assert.equal(ok.status, 200);
+  assert.equal((await call("/igloo/hello", {headers: {...o, authorization: "Bearer " + ok.json.token}})).json.level, "play");
+  assert.equal((await call("/igloo/pair", {method: "POST", headers: o, body: {key}})).status, 410, "the same link doesn't pair a second device");
+  await call("/igloo/lan", {method: "POST", body: {on: false}}); await call("/igloo/devices/" + ok.json.device.id, {method: "DELETE"});
 });
 test("first run, demo mode: nothing installed, then one press sets everything up", async () => {
   const sets = [];
   const D = await createStation({home: path.join(home, "demo"), port: 0, mock: true, mockFresh: true, mockInstallMs: 1, hardware: RIG, app: {info: () => ({autostart: false, update: {state: "idle"}}), set: async o => { sets.push(o); }}}), c = client(D);
   try {
-    const info = await c("/cz/setup"), starter = CATALOG.find(m => m.tier === "pocket").key, best = CATALOG.find(m => m.tier === "tower").key;
+    const info = await c("/igloo/setup"), starter = CATALOG.find(m => m.tier === "pocket").key, best = CATALOG.find(m => m.tier === "tower").key;
     assert.equal(info.done, false); assert.equal(info.hardware.summary, "NVIDIA GeForce RTX 4070 · 12 GB graphics memory · 32 GB memory");
     assert.deepEqual([info.recommend.starter, info.recommend.best], [starter, best]); assert.equal(info.app.shell, true); assert.equal(info.app.autostart, false);
-    assert.ok((await c("/cz/models")).models.every(m => !m.installed));
+    assert.ok((await c("/igloo/models")).models.every(m => !m.installed));
     assert.equal((await c("/v1/chat/completions", {body: {messages: [{role: "user", content: "hi"}]}})).error.code, "no_model");
-    await c("/cz/setup", {body: {phone: true, autostart: true, updates: true}});
-    const s = await until(async () => { const x = await c("/cz/status"); return x.setup.phase === "done" ? x : null; });
+    await c("/igloo/setup", {body: {phone: true, autostart: true, updates: true}});
+    const s = await until(async () => { const x = await c("/igloo/status"); return x.setup.phase === "done" ? x : null; });
     assert.deepEqual([s.phone, s.tunnel.on, s.tunnel.running, s.lan.on], [true, true, false, false], "phone play means the tunnel, and nothing listens for phones until one is added");
     assert.equal(s.setup.done, true); assert.equal(s.running.key, best); assert.equal(s.setup.starter, starter);
-    assert.deepEqual((await c("/cz/models")).models.filter(m => m.installed).map(m => m.key).sort(), [starter, best].sort());
+    assert.deepEqual((await c("/igloo/models")).models.filter(m => m.installed).map(m => m.key).sort(), [starter, best].sort());
     assert.deepEqual(sets[0], {autostart: true, updates: true, install: false, check: false});
-    const a = await c("/cz/app", {body: {idleMin: 5, updates: false}}); assert.equal(a.idleMin, 5); assert.equal(a.updates, false); assert.equal(a.engine, ENGINE.tag);
-    assert.equal((await c("/cz/app", {body: {idleMin: 99999}})).idleMin, 5, "a setting out of range is ignored");
-    assert.equal((await c("/cz/app", {headers: {origin: "http://localhost:5173"}})).error.code, "admin_only", "a game can't read or change the app's settings");
-    assert.equal((await c("/cz/setup", {body: {skip: true}, headers: {origin: "http://localhost:5173"}})).error.code, "admin_only");
+    const a = await c("/igloo/app", {body: {idleMin: 5, updates: false}}); assert.equal(a.idleMin, 5); assert.equal(a.updates, false); assert.equal(a.engine, ENGINE.tag);
+    assert.equal((await c("/igloo/app", {body: {idleMin: 99999}})).idleMin, 5, "a setting out of range is ignored");
+    assert.equal((await c("/igloo/app", {headers: {origin: "http://localhost:5173"}})).error.code, "admin_only", "a game can't read or change the app's settings");
+    assert.equal((await c("/igloo/setup", {body: {skip: true}, headers: {origin: "http://localhost:5173"}})).error.code, "admin_only");
   } finally { await D.close(); }
 });
 test("first run can be skipped, and an older published model list is ignored", async () => {
@@ -417,30 +417,30 @@ test("first run can be skipped, and an older published model list is ignored", a
   let K = await open();
   try {
     assert.equal(await K.refreshCatalog(), false); assert.equal(K.state.remote, null);
-    const s = await client(K)("/cz/setup", {body: {skip: true}}); assert.equal(s.setup.done, true); assert.equal(s.running, null);
+    const s = await client(K)("/igloo/setup", {body: {skip: true}}); assert.equal(s.setup.done, true); assert.equal(s.running, null);
     await K.close(); K = await open();
-    assert.equal((await client(K)("/cz/setup")).done, true, "and it stays skipped");
+    assert.equal((await client(K)("/igloo/setup")).done, true, "and it stays skipped");
   } finally { await K.close(); }
 });
 test("first run for real: the engine, a small model to play on, then the best one, from one press", async () => {
   const h = path.join(home, "fresh"), sets = [];
   const F = await createStation({home: h, hf, port: 0, startTimeout: 8000, idleCheckMs: 40, catalogUrl: rel + "/catalog.json", engineBase: rel, enginePin: PIN, ...(viaFetch ? {} : {llamaBin: bin}), app: {info: () => ({autostart: false}), set: async o => { sets.push(o); }}}), c = client(F);
-  const phase = p => until(async () => { const x = await c("/cz/status"); return p(x) ? x : null; });
+  const phase = p => until(async () => { const x = await c("/igloo/status"); return p(x) ? x : null; });
   try {
     assert.equal(await F.refreshCatalog(), true);
-    assert.deepEqual((await c("/cz/models")).models.map(m => [m.key, m.installed]), [["wee", false], ["big", false]], "the newer list replaced the built-in one");
+    assert.deepEqual((await c("/igloo/models")).models.map(m => [m.key, m.installed]), [["wee", false], ["big", false]], "the newer list replaced the built-in one");
     assert.ok(F.state.remote.every(m => !("args" in m) && !("request" in m)), "a published list can't pass options to the engine");
     assert.ok(fs.existsSync(path.join(h, "catalog.json")), "kept for the next start");
-    const before = await c("/cz/setup"); assert.equal(before.done, false); assert.equal(before.recommend.starter, "wee");
+    const before = await c("/igloo/setup"); assert.equal(before.done, false); assert.equal(before.recommend.starter, "wee");
     if (viaFetch){
       assert.equal(before.hardware.asked, false, "no engine yet, so nothing has been asked about the GPU");
-      engineBad = true; await c("/cz/setup", {body: {}});
+      engineBad = true; await c("/igloo/setup", {body: {}});
       const s = await phase(x => x.setup.phase === "stopped");
       assert.match(s.setup.error, /checksum/); assert.equal(s.setup.done, false); assert.ok(!fs.existsSync(path.join(h, "engine", "t1")));
       engineBad = false;
     }
     let release; holdBig = new Promise(r => { release = r; });
-    await c("/cz/setup", {body: {lan: false, autostart: true, updates: false}});   // pressing again carries on
+    await c("/igloo/setup", {body: {lan: false, autostart: true, updates: false}});   // pressing again carries on
     const mid = await phase(x => x.setup.phase === "model" && x.running && x.downloads.big);
     assert.equal(mid.running.key, "wee"); assert.equal(mid.setup.starter, "wee"); assert.equal(mid.setup.pick, "big"); assert.equal(mid.setup.done, false);
     const r = await c("/v1/chat/completions", {body: {messages: [{role: "user", content: "hi"}]}});
@@ -449,19 +449,19 @@ test("first run for real: the engine, a small model to play on, then the best on
     const done = await phase(x => x.setup.phase === "done");
     assert.equal(done.running.key, "big"); assert.equal(done.setup.done, true); assert.equal(done.engine, null); assert.deepEqual(done.downloads, {});
     if (viaFetch) assert.deepEqual(fs.readdirSync(path.join(h, "engine", "t1")).sort(), ["LICENSE", "engine.json", "libfake.so", "llama-server"]);
-    const after = await c("/cz/setup");
+    const after = await c("/igloo/setup");
     assert.equal(after.hardware.asked, true); assert.equal(after.hardware.gpus[0].name, "Test GPU 9000", "the engine was asked which GPUs it can use");
     assert.match(after.hardware.summary, /^Test GPU 9000 · 12 GB graphics memory · /); assert.equal(after.recommend.best, "big");
     assert.deepEqual(sets.at(-1), {autostart: true, updates: false, install: false, check: false}); assert.equal(JSON.parse(fs.readFileSync(path.join(h, "station.json"), "utf8")).setup.model, "big");
 
     // nobody has to press Start: the first request brings the model back
-    await c("/cz/stop", {method: "POST"}); assert.equal((await c("/cz/status")).running, null);
+    await c("/igloo/stop", {method: "POST"}); assert.equal((await c("/igloo/status")).running, null);
     const again = await c("/ask", {body: {prompt: "Hello?"}}); assert.equal(again.text, "Spoken by the fake llama server."); assert.equal(again.model, "Big");
     // and a model nobody is using is put away, then comes back the same way
     F.cfg.idleMin = 0.0005;
     const idle = await phase(x => !x.running && !x.starting); assert.equal(idle.idled, "Big"); assert.equal(idle.error, "");
     F.cfg.idleMin = 20;
-    assert.equal((await c("/ask", {body: {prompt: "Still there?"}})).model, "Big"); assert.equal((await c("/cz/status")).idled, "");
+    assert.equal((await c("/ask", {body: {prompt: "Still there?"}})).model, "Big"); assert.equal((await c("/igloo/status")).idled, "");
   } finally { holdBig = null; await F.close(); }
 });
 
@@ -555,12 +555,12 @@ test("phone over WireGuard: its own key, its own listener, never admin; removing
   let T = await open(), c = client(T);
   const tun = (p, o) => viaTunnel(tport, p, o), seenFile = path.join(h, "tunnel.conf.seen");
   const seen = n => until(() => { try { const j = JSON.parse(fs.readFileSync(seenFile, "utf8")); process.kill(j.pid, 0); return j.peers.length === n ? j : null; } catch { return null; } });
-  const away = () => until(async () => { const x = (await c("/cz/status")).tunnel.away; return x.state !== "trying" ? x : null; });
+  const away = () => until(async () => { const x = (await c("/igloo/status")).tunnel.away; return x.state !== "trying" ? x : null; });
   try {
-    let s = await c("/cz/status"); assert.deepEqual([s.phone, s.tunnel.on], [false, false]);
-    const start = await c("/cz/pair/start", {body: {via: "wireguard"}}), key = T.state.pair.key;
+    let s = await c("/igloo/status"); assert.deepEqual([s.phone, s.tunnel.on], [false, false]);
+    const start = await c("/igloo/pair/start", {body: {via: "wireguard"}}), key = T.state.pair.key;
     assert.equal(start.via, "wireguard"); assert.equal(start.link, `http://10.177.17.1/#pair=${key}`); assert.match(start.qr, /^<svg /);
-    s = await c("/cz/status"); assert.deepEqual([s.phone, s.tunnel.on, s.tunnel.running, s.tunnel.port, s.tunnel.error], [true, true, true, uport, ""]);
+    s = await c("/igloo/status"); assert.deepEqual([s.phone, s.tunnel.on, s.tunnel.running, s.tunnel.port, s.tunnel.error], [true, true, true, uport, ""]);
     const prof = start.wg.profiles[0], val = k => new RegExp(`^${k} = (.+)$`, "m").exec(prof.conf)[1];
     assert.deepEqual([start.wg.profiles.length, prof.where, prof.endpoint], [1, "home", `${lanAddresses()[0]}:${uport}`]); assert.match(prof.qr, /^<svg /);
     assert.deepEqual([val("Address"), val("AllowedIPs"), val("Endpoint")], ["10.177.17.2/32", "10.177.17.1/32", prof.endpoint], "only this computer is reached through the tunnel; the rest of the phone's traffic is untouched");
@@ -569,47 +569,47 @@ test("phone over WireGuard: its own key, its own listener, never admin; removing
     assert.ok(!(fs.readFileSync(path.join(h, "station.json"), "utf8") + fs.readFileSync(path.join(h, "tunnel.conf"), "utf8")).includes(val("PrivateKey")), "the phone's private key is shown once and not kept");
     if (process.platform !== "win32") assert.equal(fs.statSync(path.join(h, "tunnel.conf")).mode & 0o077, 0, "this computer's key is readable by the owner only");
 
-    assert.equal((await tun("/cz/hello")).json.level, "none", "what arrives through the tunnel is never admin, though it comes from this computer with no Origin");
-    for (const [p, o] of [["/cz/pair/start", {method: "POST"}], ["/cz/devices"], ["/cz/tunnel", {method: "POST", body: {on: false}}], ["/cz/setup"]]) assert.equal((await tun(p, o)).status, 403, p);
+    assert.equal((await tun("/igloo/hello")).json.level, "none", "what arrives through the tunnel is never admin, though it comes from this computer with no Origin");
+    for (const [p, o] of [["/igloo/pair/start", {method: "POST"}], ["/igloo/devices"], ["/igloo/tunnel", {method: "POST", body: {on: false}}], ["/igloo/setup"]]) assert.equal((await tun(p, o)).status, 403, p);
     assert.equal((await tun("/")).status, 200, "it can load the page");
-    assert.equal((await tun("/cz/hello", {headers: {host: "127.0.0.1"}})).status, 421);
-    assert.equal((await tun("/cz/hello", {headers: {origin: `http://127.0.0.1:${T.port}`}})).json.level, "none", "claiming to be the app's own page doesn't help");
+    assert.equal((await tun("/igloo/hello", {headers: {host: "127.0.0.1"}})).status, 421);
+    assert.equal((await tun("/igloo/hello", {headers: {origin: `http://127.0.0.1:${T.port}`}})).json.level, "none", "claiming to be the app's own page doesn't help");
     assert.equal((await tun("/v1/models")).status, 401);
 
     const o = {origin: "http://10.177.17.1"};
-    assert.equal((await c("/cz/pair", {body: {key}})).error.code, "tunnel_only", "the pairing key is only good through the tunnel");
-    const ok = await tun("/cz/pair", {method: "POST", headers: o, body: {key, name: "Pixel"}}); assert.equal(ok.status, 200);
+    assert.equal((await c("/igloo/pair", {body: {key}})).error.code, "tunnel_only", "the pairing key is only good through the tunnel");
+    const ok = await tun("/igloo/pair", {method: "POST", headers: o, body: {key, name: "Pixel"}}); assert.equal(ok.status, 200);
     const auth = {...o, authorization: "Bearer " + ok.json.token};
-    assert.equal((await tun("/cz/hello", {headers: auth})).json.level, "play"); assert.equal((await tun("/v1/models", {headers: auth})).status, 200);
-    assert.equal((await tun("/cz/pair/start", {method: "POST", headers: auth})).status, 403, "a paired phone still can't add phones");
-    assert.deepEqual((await c("/cz/devices")).devices.map(d => [d.name, d.via]), [["Pixel", "wireguard"]]); assert.equal((await c("/cz/status")).tunnel.phones, 1);
+    assert.equal((await tun("/igloo/hello", {headers: auth})).json.level, "play"); assert.equal((await tun("/v1/models", {headers: auth})).status, 200);
+    assert.equal((await tun("/igloo/pair/start", {method: "POST", headers: auth})).status, 403, "a paired phone still can't add phones");
+    assert.deepEqual((await c("/igloo/devices")).devices.map(d => [d.name, d.via]), [["Pixel", "wireguard"]]); assert.equal((await c("/igloo/status")).tunnel.phones, 1);
 
-    const two = await c("/cz/pair/start", {body: {via: "wireguard"}});
+    const two = await c("/igloo/pair/start", {body: {via: "wireguard"}});
     assert.match(two.wg.profiles[0].conf, /^Address = 10\.177\.17\.3\/32$/m); const pid2 = (await seen(2)).pid;
 
-    await c("/cz/tunnel", {body: {away: true}});
+    await c("/igloo/tunnel", {body: {away: true}});
     let aw = await away(); assert.deepEqual([aw.on, aw.state, aw.address, aw.via], [true, "open", `198.51.100.7:${uport}`, "upnp"]);
     assert.equal(router.calls.find(x => x.action === "AddPortMapping").port, String(uport), "the only port opened is the tunnel's");
-    assert.deepEqual((await c("/cz/pair/start")).pair.wg.profiles.map(x => [x.where, x.endpoint]), [["home", prof.endpoint], ["away", `198.51.100.7:${uport}`]]);
+    assert.deepEqual((await c("/igloo/pair/start")).pair.wg.profiles.map(x => [x.where, x.endpoint]), [["home", prof.endpoint], ["away", `198.51.100.7:${uport}`]]);
     assert.equal((await seen(2)).pid, pid2, "changing a setting doesn't drop the phones that are connected");
-    router.external = "100.72.3.4"; await c("/cz/tunnel", {body: {away: false}}); await c("/cz/tunnel", {body: {away: true}});
+    router.external = "100.72.3.4"; await c("/igloo/tunnel", {body: {away: false}}); await c("/igloo/tunnel", {body: {away: true}});
     aw = await away(); assert.equal(aw.state, "failed"); assert.match(aw.error, /shares one public address/);
-    assert.match((await c("/cz/tunnel", {body: {host: "not an address!"}})).error.message, /doesn't look like an address/);
-    aw = (await c("/cz/tunnel", {body: {host: "myhome.example.org"}})).tunnel.away; assert.deepEqual([aw.state, aw.address, aw.via], ["open", `myhome.example.org:${uport}`, "manual"]);
+    assert.match((await c("/igloo/tunnel", {body: {host: "not an address!"}})).error.message, /doesn't look like an address/);
+    aw = (await c("/igloo/tunnel", {body: {host: "myhome.example.org"}})).tunnel.away; assert.deepEqual([aw.state, aw.address, aw.via], ["open", `myhome.example.org:${uport}`, "manual"]);
     await until(() => router.calls.at(-1).action === "DeletePortMapping");   // the router's mapping is given back
 
-    await c("/cz/devices/" + (await c("/cz/devices")).devices[0].id, {method: "DELETE"});
+    await c("/igloo/devices/" + (await c("/igloo/devices")).devices[0].id, {method: "DELETE"});
     const left = await seen(1); assert.equal(left.peers[0].allowed, "10.177.17.3/32", "the removed phone's key is gone from the tunnel");
-    assert.equal((await tun("/cz/hello", {headers: auth})).json.level, "none");
+    assert.equal((await tun("/igloo/hello", {headers: auth})).json.level, "none");
 
     const pub = T.cfg.tunnel.publicKey; await T.close();
     assert.throws(() => process.kill(left.pid, 0), "the helper stops with the app");
     T = await open(); c = client(T);
     assert.deepEqual([T.cfg.tunnel.publicKey, T.cfg.tunnel.port], [pub, uport], "this computer keeps its key and port, so paired phones keep working");
-    assert.notEqual((await seen(1)).pid, left.pid); assert.equal((await c("/cz/status")).tunnel.away.via, "manual");
+    assert.notEqual((await seen(1)).pid, left.pid); assert.equal((await c("/igloo/status")).tunnel.away.via, "manual");
     T.cfg.tunnel.peers[0].at = 0; await T.setTunnel(false); await T.setTunnel(true);
-    s = await c("/cz/status"); assert.deepEqual([T.cfg.tunnel.peers.length, s.tunnel.on, s.tunnel.running], [0, true, false], "a profile nobody finished pairing is forgotten, and with no phones nothing listens");
-    assert.equal((await c("/cz/tunnel", {body: {on: false}})).phone, false);
+    s = await c("/igloo/status"); assert.deepEqual([T.cfg.tunnel.peers.length, s.tunnel.on, s.tunnel.running], [0, true, false], "a profile nobody finished pairing is forgotten, and with no phones nothing listens");
+    assert.equal((await c("/igloo/tunnel", {body: {on: false}})).phone, false);
   } finally { await T.close(); router.close(); }
 });
 

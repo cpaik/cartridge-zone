@@ -7,7 +7,7 @@ const gameUsesCdn = html => CDN_RE.test(String(html || ""));
 
 /* Runs inside the game's frame. Answers fetch() calls to the OpenAI API path from the player's in-browser model. */
 const SHIM = `(() => {
-  const BASE = [/^https?:\\/\\/api\\.openai\\.com\\/v1\\//, /^https?:\\/\\/cartridge\\.local\\/v1\\//, /^\\/?v1\\//];
+  const BASE = [/^https?:\\/\\/api\\.openai\\.com\\/v1\\//, /^https?:\\/\\/(igloo|cartridge)\\.local\\/v1\\//, /^\\/?v1\\//];
   const pending = new Map(); let n = 0;
   addEventListener("message", e => { if (e.source !== parent) return; const m = e.data; if (!m || m.cz !== 1 || !pending.has(m.id)) return; pending.get(m.id)(m); });
   const call = (path, body, onChunk, signal) => {
@@ -43,7 +43,7 @@ const SHIM = `(() => {
     try { return json(await call("chat", body, null, init.signal)); } catch (e) { return json({error:{message:e.message}}, e.status || 500); }
   };
   const api = {
-    baseURL: "https://cartridge.local/v1",
+    baseURL: "https://igloo.local/v1",
     async chat(messages, opts = {}){ const {signal, ...rest} = opts; const r = await fetch("/v1/chat/completions", {method:"POST", signal, body:JSON.stringify({messages, ...rest})}); const j = await r.json(); if (j.error) throw new Error(j.error.message); return j.choices[0].message.content; },
     async json(messages, schema, opts = {}){
       const {signal, ...rest} = opts;
@@ -77,7 +77,8 @@ const SHIM = `(() => {
     speak: (text, opts = {}) => call("speak", {text, ...opts}),
     voices: () => call("voices")
   };
-  Object.defineProperty(window, "cartridge", {value:Object.freeze(api), writable:false, configurable:false});
+  const frozen = Object.freeze(api);
+  for (const name of ["igloo", "cartridge"]) Object.defineProperty(window, name, {value:frozen, writable:false, configurable:false});   // "cartridge" is the older name; carts already published use it
 })();`;
 
 /* Inject CSP + SHIM before any script or comment can execute or confuse tag matching. */
@@ -183,7 +184,7 @@ function renderInspector(){
   </details>`).join("") : `<p class="small">No model calls yet. Interact with the game to inspect prompts, responses, latency and errors.</p>`;
 }
 async function bridgeHandle(m, reply, sess){
-  if (m.path === "models") return reply("done", {object:"list", data:ORDER.map(k => ({id:k, object:"model", owned_by:"cartridge-zone", model:RT[k].model, ready:isRunning(k)}))});
+  if (m.path === "models") return reply("done", {object:"list", data:ORDER.map(k => ({id:k, object:"model", owned_by:"igloo", model:RT[k].model, ready:isRunning(k)}))});
   if (m.path === "info") return reply("done", {runtime:S.loaded, model:liveModel()?.name || null, provider:MOCK ? "demo" : S.loaded === "local" ? "local" : "webllm", voice:typeof voiceMode === "function" ? voiceMode() : "off", demo:MOCK, recommended:BR.game?.runtime || "pocket", cached:Object.fromEntries(TIER_ORDER.map(k => [k, isCached(k)]))});
   if (["player", "medal", "score", "save", "load"].includes(m.path)) return reply("done", gameApi(m.path, m.body || {}));
   if (m.path === "voices") return reply("done", {engine:voiceMode(), voices:VOICE_IDS});
@@ -293,7 +294,7 @@ function setDraft(html, name){
   const t = (html.match(/<title[^>]*>([^<]{1,80})<\/title>/i) || [])[1];
   DRAFT = {html}; $("#uHtml").value = html.length > 200000 ? "" : html; $("#uHtml").placeholder = html.length > 200000 ? `${name || "File"} loaded (${kb(new Blob([html]).size)}). Too large to show here.` : $("#uHtml").placeholder;
   if (t && !$("#uTitle").value) $("#uTitle").value = t.trim();
-  const usesApi = /v1\/chat\/completions|cartridge\.(chat|stream|json|classify)/.test(html);
+  const usesApi = /v1\/chat\/completions|(?:igloo|cartridge)\.(chat|stream|json|classify)/.test(html);
   const cdn = gameUsesCdn(html);
   $("#uStatus").textContent = `${name ? name + ": " : ""}${kb(new Blob([html]).size)} · ${usesApi ? "uses the model API" : "doesn't call the model API yet"} · ${cdn ? "loads CDN scripts" : "strict offline"}`;
 }

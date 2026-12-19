@@ -5,7 +5,7 @@
 const STATION_DEFAULT = "http://127.0.0.1:7717";
 const APP_RELEASES = "https://github.com/cpaik/cartridge-zone/releases/latest";
 const SHELL = /Electron\//.test(navigator.userAgent);
-const CZ_MARK = `<svg viewBox="0 0 1024 1024" width="72" height="72" aria-hidden="true"><defs><linearGradient id="czbg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#232634"/><stop offset="1" stop-color="#0b0c10"/></linearGradient><linearGradient id="czc" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a590ff"/><stop offset="1" stop-color="#6a45f5"/></linearGradient></defs><rect x="60" y="60" width="904" height="904" rx="204" fill="url(#czbg)"/><path d="M296 232h432a40 40 0 0 1 40 40v448a40 40 0 0 1-40 40h-52v-72H348v72h-52a40 40 0 0 1-40-40V272a40 40 0 0 1 40-40z" fill="url(#czc)"/><rect x="330" y="296" width="364" height="250" rx="22" fill="#0b0c10"/><path d="M468 356l126 65-126 65z" fill="#c4ff3e"/><g fill="#ddd5ff"><rect x="388" y="716" width="30" height="76" rx="6"/><rect x="442" y="716" width="30" height="76" rx="6"/><rect x="496" y="716" width="30" height="76" rx="6"/><rect x="550" y="716" width="30" height="76" rx="6"/><rect x="604" y="716" width="30" height="76" rx="6"/></g></svg>`;
+const IGLOO_MARK = `<svg viewBox="0 0 1024 1024" width="72" height="72" aria-hidden="true"><defs><linearGradient id="igbg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#232634"/><stop offset="1" stop-color="#0b0c10"/></linearGradient><linearGradient id="igc" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a590ff"/><stop offset="1" stop-color="#6a45f5"/></linearGradient></defs><rect x="60" y="60" width="904" height="904" rx="204" fill="url(#igbg)"/><g transform="translate(0 -46)"><clipPath id="igd"><path d="M192 700a320 320 0 0 1 640 0z"/></clipPath><path d="M192 700a320 320 0 0 1 640 0z" fill="url(#igc)"/><g clip-path="url(#igd)" stroke="#0b0c1066" stroke-width="14" stroke-linecap="round" fill="none"><path d="M180 594h664M180 488h664"/><path d="M300 594v106M724 594v106M256 488v106M406 488v106M618 488v106M768 488v106M512 380v108M388 400v88M636 400v88"/></g><path d="M388 700v-90a124 124 0 0 1 248 0v90z" fill="#ddd5ff"/><path d="M424 700v-88a88 88 0 0 1 176 0v88z" fill="#0b0c10"/><path d="M488 596l62 40-62 40z" fill="#c4ff3e"/><rect x="150" y="696" width="724" height="40" rx="20" fill="#ddd5ff"/></g></svg>`;
 const stSame = () => ST.on && ST.base === location.origin;   // this page was served by the app itself
 const fmtGb = b => (b / 1e9).toFixed(b >= 1e10 ? 0 : 1) + " GB";
 const fmtRate = r => r >= 1e6 ? (r / 1e6).toFixed(1) + " MB/s" : Math.max(1, Math.round(r / 1e3)) + " KB/s";
@@ -18,14 +18,14 @@ const tierPill = t => `<span class="tier t-${esc(t)}">${esc(ST.tiers[t]?.name ||
 async function stFetch(path, o = {}){
   let r;
   try { r = await fetch(ST.base + path, {method:o.method || (o.body ? "POST" : "GET"), headers:{...(o.body ? {"Content-Type":"application/json"} : {}), ...(DB.station.token ? {Authorization:"Bearer " + DB.station.token} : {})}, body:o.body ? JSON.stringify(o.body) : undefined, signal:o.signal}); }
-  catch (e) { throw Object.assign(new Error(`Can't reach ${ST.name || "the desktop app"}. Is Cartridge Zone still open on that computer?`), {code:"offline"}); }
+  catch (e) { throw Object.assign(new Error(`Can't reach ${ST.name || "the desktop app"}. Is Igloo still open on that computer?`), {code:"offline"}); }
   const j = await r.json().catch(() => ({}));
   if (!r.ok){ if (r.status === 401){ ST.level = "none"; } throw Object.assign(new Error(j.error?.message || `The desktop app answered ${r.status}.`), {status:r.status, code:j.error?.code}); }
   return j;
 }
 async function stationHello(base){
-  const r = await fetch(base + "/cz/hello", {headers:DB.station.token ? {Authorization:"Bearer " + DB.station.token} : {}, signal:AbortSignal.timeout(2500)});
-  const h = await r.json(); if (h.app !== "cartridge-zone-station") throw new Error("not a station");
+  const r = await fetch(base + "/igloo/hello", {headers:DB.station.token ? {Authorization:"Bearer " + DB.station.token} : {}, signal:AbortSignal.timeout(2500)});
+  const h = await r.json(); if (h.app !== "igloo-station") throw new Error("not a station");
   ST.on = true; ST.base = base; ST.level = h.level; ST.name = h.name || "your computer";
   if (!DB.station.seen || DB.station.base !== base){ DB.station.seen = 1; DB.station.base = base; DB.rt = "local"; save(); }
   return h;
@@ -52,14 +52,14 @@ async function stationBoot(){
   if (!ST.on) return false;
   if (ST.level === "none"){
     let paired = false;
-    if (key) try { await stationPaired(await stFetch("/cz/pair", {body:{key, name:stationDeviceName()}})); paired = true; } catch (e) { toast(e.message); }
+    if (key) try { await stationPaired(await stFetch("/igloo/pair", {body:{key, name:stationDeviceName()}})); paired = true; } catch (e) { toast(e.message); }
     if (!paired){ stationBar(); openPairDlg(); }
     return true;
   }
   stationRefresh().then(async () => {
     stationPullCarts();
     if (ST.level === "admin"){
-      try { ST.info = await stFetch("/cz/setup"); } catch {}
+      try { ST.info = await stFetch("/igloo/setup"); } catch {}
       if (!ST.status?.setup?.done && !ST.models.some(m => m.installed)) return openSetup();
       if (["engine", "starter", "model", "switch"].includes(ST.status?.setup?.phase)) return openSetup();   // the window was closed mid-setup
     }
@@ -71,12 +71,12 @@ async function stationRefresh(){
   if (!ST.on || ST.level === "none") return;
   clearTimeout(ST.poll);
   try {
-    const j = await stFetch("/cz/models"); ST.models = j.models; ST.tiers = j.tiers; ST.order = j.order; ST.status = j.status; ST.name = j.status.name; ST.note = "";
+    const j = await stFetch("/igloo/models"); ST.models = j.models; ST.tiers = j.tiers; ST.order = j.order; ST.status = j.status; ST.name = j.status.name; ST.note = "";
     if (ST.level === "admin"){
-      const before = ST.devices.length; ST.devices = (await stFetch("/cz/devices")).devices; ST.app = await stFetch("/cz/app");
+      const before = ST.devices.length; ST.devices = (await stFetch("/igloo/devices")).devices; ST.app = await stFetch("/igloo/app");
       if (ST.pair && ST.devices.length > before){ ST.pair = null; toast(`${ST.devices.at(-1).name} is paired`); }   // the phone finished: put the codes away
     }
-    ST.library = (await stFetch("/cz/library")).items;
+    ST.library = (await stFetch("/igloo/library")).items;
     if (S.loaded === "local" && !ST.status.running && !ST.status.starting && !ST.status.idled){ S.loaded = null; S.loadedModel = null; S.engine = null; }   // stopped on the computer (asleep is fine: it wakes on the next line)
     else if (S.loaded === "local" && ST.status.running) S.localModel = ST.status.running.name;
   } catch (e) { ST.note = e.message; if (e.code === "pair") openPairDlg(); }
@@ -113,7 +113,7 @@ async function stationReady(){
     const have = ST.models.filter(m => m.installed), pick = have.find(m => m.key === ST.status.last) || have[0];
     if (!pick) throw new Error(ST.level === "admin" ? "No model is installed on this computer yet." : `No model is installed on ${ST.name} yet. Finish setting up there first.`);
     progress(0.5, `Starting ${pick.name} on ${ST.name}. Large models take a minute to load…`);
-    ST.status = await stFetch("/cz/run", {body:{key:pick.key}});
+    ST.status = await stFetch("/igloo/run", {body:{key:pick.key}});
   }
   return ST.status.running.name;
 }
@@ -128,21 +128,21 @@ async function stationPaired(j){
 }
 function openPairDlg(base){
   if (base) ST.base = base;
-  $("#pairP").innerHTML = `On your computer, open Cartridge Zone, go to <b>Models</b> and press <b>Add a phone</b>. Scan the code it shows with this device's camera, or type the six digits here.`;
+  $("#pairP").innerHTML = `On your computer, open Igloo, go to <b>Models</b> and press <b>Add a phone</b>. Scan the code it shows with this device's camera, or type the six digits here.`;
   $("#pairName").value = $("#pairName").value || stationDeviceName();
   $("#pairStatus").textContent = ""; $("#pairDlg").hidden = false; setTimeout(() => $("#pairCode").focus(), 50);
 }
 $("#pairClose").onclick = () => { $("#pairDlg").hidden = true; };
 $("#pairForm").onsubmit = async e => {
   e.preventDefault(); $("#pairGo").disabled = true; $("#pairStatus").textContent = "Checking…";
-  try { await stationPaired(await stFetch("/cz/pair", {body:{code:$("#pairCode").value, name:$("#pairName").value}})); }
+  try { await stationPaired(await stFetch("/igloo/pair", {body:{code:$("#pairCode").value, name:$("#pairName").value}})); }
   catch (err) { $("#pairStatus").textContent = err.message; }
   $("#pairGo").disabled = false;
 };
 /* From the hosted site: the player says the app is running here, so look for it. The browser may ask permission to reach this computer. */
 async function stationConnect(){
   try { ST.base = STATION_DEFAULT; const h = await stationHello(STATION_DEFAULT); if (h.level === "none") openPairDlg(); else { await stationRefresh(); loadRuntime("local"); } }
-  catch (e) { ST.on = false; toast("No desktop app answered on this computer. Start Cartridge Zone and try again."); }
+  catch (e) { ST.on = false; toast("No desktop app answered on this computer. Start Igloo and try again."); }
   renderConsole();
 }
 function stationForget(){ clearTimeout(ST.poll); DB.station = {base:"", token:"", name:"", seen:0}; if (DB.rt === "local") DB.rt = "pocket"; save(); if (S.loaded === "local"){ S.loaded = null; S.loadedModel = null; S.engine = null; } ST.on = false; ST.level = "none"; stationSkin(); renderRt(); renderConsole(); toast("Disconnected from the desktop app"); }
@@ -152,14 +152,14 @@ async function stationPullCarts(){
   if (!ST.on || ST.level === "none") return 0;
   let n = 0;
   for (const it of ST.library.filter(x => x.kind === "cart" && !DB.carts.some(c => c.id === x.id))){
-    try { const o = await stFetch("/cz/library/" + encodeURIComponent(it.id)); DB.carts.push(sanitizeV3(o.cart)); n++; } catch (e) { console.warn("Skipped a library cart", e); }
+    try { const o = await stFetch("/igloo/library/" + encodeURIComponent(it.id)); DB.carts.push(sanitizeV3(o.cart)); n++; } catch (e) { console.warn("Skipped a library cart", e); }
   }
   if (n){ save(); loadUserCarts(); if (/^#?(mine|portal|$)/.test(location.hash.slice(1) || "portal")) route(); }
   return n;
 }
 async function stationSyncCarts(){
   let up = 0;
-  if (ST.level === "admin") for (const c of DB.carts) if (!ST.library.some(x => x.id === c.id)){ try { await stFetch("/cz/library", {body:{id:c.id, kind:"cart", title:c.title, cart:c}}); up++; } catch (e) { console.warn(e); } }
+  if (ST.level === "admin") for (const c of DB.carts) if (!ST.library.some(x => x.id === c.id)){ try { await stFetch("/igloo/library", {body:{id:c.id, kind:"cart", title:c.title, cart:c}}); up++; } catch (e) { console.warn(e); } }
   await stationRefresh(); const down = await stationPullCarts();
   toast(up || down ? `${up ? up + " saved to this computer" : ""}${up && down ? ", " : ""}${down ? down + " added here" : ""}` : "Carts are already in step"); renderConsole();
 }
@@ -168,7 +168,7 @@ async function stationSyncCarts(){
 const SU = {info:null, model:"", lan:true, autostart:true, updates:true, change:false, pair:null, err:""};
 async function openSetup(){
   $("#setupDlg").hidden = false; SU.err = ""; renderSetup();
-  try { ST.info = SU.info = await stFetch("/cz/setup"); SU.autostart = !!SU.info.app.canAutostart; } catch (e) { SU.err = e.message; }
+  try { ST.info = SU.info = await stFetch("/igloo/setup"); SU.autostart = !!SU.info.app.canAutostart; } catch (e) { SU.err = e.message; }
   renderSetup(); stationRefresh();
 }
 function closeSetup(play){
@@ -181,7 +181,7 @@ function setupPhone(){
 }
 function renderSetup(){
   const el = $("#setupBody"), s = ST.status || {}, su = s.setup || {}, info = SU.info;
-  const aside = `<div class="setupa">${CZ_MARK}<div class="logo">CARTRIDGE<b>.</b>ZONE</div><p style="margin:0;color:#d6d9e2">Games where every character is voiced by an AI that runs on your own computer.</p><ul><li>Private. Nothing you type leaves this machine.</li><li>Free to run. No account, no subscription, no cloud bill.</li><li>Play on your phone too, through this computer.</li></ul></div>`;
+  const aside = `<div class="setupa">${IGLOO_MARK}<div class="logo">IGLOO<b>.</b></div><p style="margin:0;color:#d6d9e2">Games where every character is voiced by an AI that runs on your own computer.</p><ul><li>Private. Nothing you type leaves this machine.</li><li>Free to run. No account, no subscription, no cloud bill.</li><li>Play on your phone too, through this computer.</li></ul></div>`;
   const model = k => ST.models.find(m => m.key === k) || {key:k, name:k, gb:0, tier:"desk", by:"", note:""};
   const running = ["engine", "starter", "model", "switch"].includes(su.phase);
   let body;
@@ -198,7 +198,7 @@ function renderSetup(){
         ${SU.change ? `<select id="suModel" aria-label="Model">${ST.models.filter(m => m.source === "download" && !m.custom).map(m => `<option value="${esc(m.key)}" ${m.key === pick.key ? "selected" : ""}>${esc(ST.tiers[m.tier]?.name || m.tier)} · ${esc(m.name)} · ${m.gb} GB${m.key === rec.best ? " · recommended" : ""}</option>`).join("")}</select>` : `<a href="#" class="small" data-st="su:change">Choose a different model</a>`}</div>
       <div style="display:grid;gap:12px">
         ${opt("lan", SU.lan, "Let my phone play through this computer", "Over an encrypted WireGuard tunnel. Only phones you add can connect.")}
-        ${info.app.shell ? opt("updates", SU.updates, "Keep Cartridge Zone up to date", "New versions install themselves when you quit.") : ""}
+        ${info.app.shell ? opt("updates", SU.updates, "Keep Igloo up to date", "New versions install themselves when you quit.") : ""}
         ${info.app.shell ? opt("autostart", SU.autostart, "Start when I log in", info.app.canAutostart ? "It waits quietly in the tray, so your phone can always play." : "Available in the installed app.", info.app.canAutostart) : ""}
       </div>
       ${SU.err ? `<p class="small dn" role="alert" style="margin:0">${esc(SU.err)}</p>` : ""}
@@ -240,7 +240,7 @@ function stationRow(m){
 }
 function stationPanel(){
   if (MOCK) return "";
-  if (!ST.on) return `<div class="sthero" style="margin-bottom:18px"><div class="swho"><div class="stk">Desktop app</div><div class="stn">Bigger models. Your phone as a second screen.</div><div class="small">The Cartridge Zone app keeps models on your computer's disk, runs them outside the browser so larger ones fit, and lets your phone play through it. One install, one press to set up.</div></div><div class="row"><a class="pill" href="${APP_RELEASES}" target="_blank" rel="noopener"><b>Get the app</b></a><button type="button" class="ghost sm" data-st="connect">It's already running: connect</button></div></div>`;
+  if (!ST.on) return `<div class="sthero" style="margin-bottom:18px"><div class="swho"><div class="stk">Desktop app</div><div class="stn">Bigger models. Your phone as a second screen.</div><div class="small">The Igloo app keeps models on your computer's disk, runs them outside the browser so larger ones fit, and lets your phone play through it. One install, one press to set up.</div></div><div class="row"><a class="pill" href="${APP_RELEASES}" target="_blank" rel="noopener"><b>Get the app</b></a><button type="button" class="ghost sm" data-st="connect">It's already running: connect</button></div></div>`;
   if (ST.level === "none") return `<div class="sthero" style="margin-bottom:18px"><span class="pulse"></span><div class="swho"><div class="stk">Not paired</div><div class="stn">${esc(ST.name)}</div><div class="small">This device hasn't been paired with that computer yet.</div></div><div class="row"><button type="button" class="go sm" data-st="pair">Pair this device</button>${stSame() ? "" : `<button type="button" class="ghost sm" data-st="forget">Forget it</button>`}</div></div>`;
   const admin = ST.level === "admin", s = ST.status || {}, run = s.running, a = ST.app || {}, u = a.update || {}, pr = ST.pair && ST.pair.expires > Date.now() ? ST.pair : null;
   const list = [...ST.models].sort((x, y) => ST.order.indexOf(x.tier) - ST.order.indexOf(y.tier)), mine = list.filter(m => m.installed || m.download), rest = admin ? list.filter(m => !m.installed && !m.download) : [];
@@ -256,7 +256,7 @@ function stationPanel(){
   const upText = !a.shell ? "Running without the app window." : !a.packaged ? "Running from source, so updates come from git." : u.state === "ready" ? `Version ${esc(u.version)} is downloaded and installs when you restart.` : u.state === "downloading" ? `Downloading version ${esc(u.version)}… ${u.percent}%` : u.state === "checking" ? "Checking for a newer version…" : u.state === "manual" ? `Version ${esc(u.version)} is out, but this copy can't replace itself. <a href="${esc(a.releases || APP_RELEASES)}" target="_blank" rel="noopener">Download it here.</a>` : u.state === "error" ? "Couldn't check for updates just now." : u.state === "current" ? "You have the latest version." : "";
   const tog = (key, on, can = true) => `<button type="button" class="sw ${on && can ? "on" : ""}" role="switch" aria-checked="${!!(on && can)}" data-st="app:${key}:${on ? "off" : "on"}" ${can ? "" : "disabled"}></button>`;
   const app = !admin ? "" : `<div class="sech">App</div><div class="srows">
-      <div class="setrow"><div><b>Cartridge Zone ${esc(a.version || "")}</b><div class="small">Model engine: llama.cpp ${esc(a.engine || "")}. ${upText}</div></div>${u.state === "ready" ? `<button type="button" class="go sm" data-st="app:install">Restart to update</button>` : a.packaged ? `<button type="button" class="ghost sm" data-st="app:check">Check for updates</button>` : ""}</div>
+      <div class="setrow"><div><b>Igloo ${esc(a.version || "")}</b><div class="small">Model engine: llama.cpp ${esc(a.engine || "")}. ${upText}</div></div>${u.state === "ready" ? `<button type="button" class="go sm" data-st="app:install">Restart to update</button>` : a.packaged ? `<button type="button" class="ghost sm" data-st="app:check">Check for updates</button>` : ""}</div>
       ${a.shell ? `<div class="setrow"><div><b>Keep the app up to date</b><div class="small">New versions download in the background and install when you quit.</div></div>${tog("updates", a.updates)}</div>
       <div class="setrow"><div><b>Start when I log in</b><div class="small">${a.canAutostart ? "The app waits in the tray, so your phone can play without you touching this computer." : "Available in the installed app."}</div></div>${tog("autostart", a.autostart, a.canAutostart)}</div>` : ""}
       <div class="setrow"><div><b>Free the model's memory when idle</b><div class="small">The next game wakes it again in a few seconds.</div></div><select data-stsel="idle" aria-label="Free memory after">${[[10, "After 10 minutes"], [20, "After 20 minutes"], [60, "After an hour"], [0, "Never"]].map(([v, t]) => `<option value="${v}" ${a.idleMin === v ? "selected" : ""}>${t}</option>`).join("")}</select></div>
@@ -309,7 +309,7 @@ const codeBox = (title, code) => `<h4 class="hrow">${title}<button type="button"
 function renderDev(){
   const el = $("#devBody"); if (!el) return;
   const base = ST.on ? ST.base : STATION_DEFAULT, live = ST.on && ST.level !== "none", run = ST.status?.running;
-  el.innerHTML = `<div class="devhero"><span class="kick">For developers</span><h1>Build a game for Cartridge Zone</h1>
+  el.innerHTML = `<div class="devhero"><span class="kick">For developers</span><h1>Build a game for Igloo</h1>
       <p class="lede">Your game asks for a line. The player's own computer writes it. No API key, no server, no bill, and it works the same in the app, in a browser tab and on a paired phone.</p>
       <div class="row"><span class="livepill"><span class="dot ${live ? "y" : ""}"></span>${live ? `Live at <b class="addr">${esc(base)}</b>${run ? ` · ${esc(run.name)}` : " · the model wakes on the first request"}` : `The desktop app isn't connected here`}</span>${live ? "" : `<a class="pill" href="${APP_RELEASES}" target="_blank" rel="noopener"><b>Get the app</b></a>`}</div></div>
     <div class="devgrid">
@@ -322,15 +322,15 @@ function renderDev(){
   })
 });
 const {text} = await r.json();`)}<p class="small" style="margin:10px 0 0">That's the whole integration. Add <code>schema</code> (a JSON schema) and the answer also comes back parsed, as <code>data</code>.</p></div>
-      <div class="panel">${codeBox("2 · Or one script tag", `<script src="${base}/sdk/cartridge.js"><\/script>
+      <div class="panel">${codeBox("2 · Or one script tag", `<script src="${base}/sdk/igloo.js"><\/script>
 <script type="module">
-  const line = await cartridge.chat([
+  const line = await igloo.chat([
     {role: "user", content: "Got any potions?"}
   ]);
-  const mood = await cartridge.classify(
+  const mood = await igloo.classify(
     "I love this shop!", ["happy", "angry", "bored"]);
-  cartridge.save({gold: 12});
-<\/script>`)}<p class="small" style="margin:10px 0 0">The same <code>cartridge.*</code> calls exist inside the portal, so a game written this way can be uploaded unchanged.</p></div>
+  igloo.save({gold: 12});
+<\/script>`)}<p class="small" style="margin:10px 0 0">The same <code>igloo.*</code> calls exist inside the portal, so a game written this way can be uploaded unchanged.</p></div>
       <div class="panel">${codeBox("3 · Or any OpenAI client", `from openai import OpenAI
 
 client = OpenAI(base_url="${base}/v1", api_key="local")
@@ -348,7 +348,7 @@ print(reply.choices[0].message.content)`)}<p class="small" style="margin:10px 0 
       <div><b>It starts itself</b><span class="small">The first request wakes the player's model. You never ask anyone to press Start.</span></div>
       <div><b>One request at a time</b><span class="small">Requests queue in order, so two tabs or a phone and a desktop never fight over the GPU.</span></div>
       <div><b>Structured answers</b><span class="small">Pass a JSON schema and the model is constrained to it. No parsing prose.</span></div>
-      <div><b>Tiers, not model names</b><span class="small">Players choose the model. <code>cartridge.info()</code> tells you what's running if you want to adapt.</span></div>
+      <div><b>Tiers, not model names</b><span class="small">Players choose the model. <code>igloo.info()</code> tells you what's running if you want to adapt.</span></div>
       <div><b>Private by construction</b><span class="small">The app answers this computer, localhost pages and paired devices. Nothing is sent to a server of ours, because there isn't one.</span></div>
     </div>
     <div class="sech">Ship it</div>
@@ -369,8 +369,8 @@ async function stationClick(t){
       else if (arg === "close") return closeSetup(false);
       else if (arg === "phone"){ closeSetup(false); location.hash = "#console"; return stationClick({dataset:{st:"paircode:wg"}}); }
       else if (arg === "play") return closeSetup(true);
-      else if (arg === "skip"){ await stFetch("/cz/setup", {body:{skip:true}}); closeSetup(false); location.hash = "#console"; return stationRefresh(); }
-      else if (arg === "go"){ t.disabled = true; SU.err = ""; try { await stFetch("/cz/setup", {body:{model:SU.model || undefined, phone:SU.lan, updates:SU.updates, ...(SU.info?.app.canAutostart ? {autostart:SU.autostart} : {})}}); } catch (e) { SU.err = e.message; } await stationRefresh(); }
+      else if (arg === "skip"){ await stFetch("/igloo/setup", {body:{skip:true}}); closeSetup(false); location.hash = "#console"; return stationRefresh(); }
+      else if (arg === "go"){ t.disabled = true; SU.err = ""; try { await stFetch("/igloo/setup", {body:{model:SU.model || undefined, phone:SU.lan, updates:SU.updates, ...(SU.info?.app.canAutostart ? {autostart:SU.autostart} : {})}}); } catch (e) { SU.err = e.message; } await stationRefresh(); }
       return renderSetup();
     }
     if (act === "setup") return openSetup();
@@ -378,19 +378,19 @@ async function stationClick(t){
     if (act === "pair") return openPairDlg();
     if (act === "forget") return stationForget();
     if (act === "sync") return stationSyncCarts();
-    if (act === "install") await stFetch("/cz/models/install", {body:{key:arg}});
-    else if (act === "pause") await stFetch("/cz/models/pause", {body:{key:arg}});
-    else if (act === "remove") await stFetch("/cz/models/" + encodeURIComponent(arg), {method:"DELETE"});
-    else if (act === "stop") await stFetch("/cz/stop", {method:"POST"});
-    else if (act === "run"){ t.disabled = true; t.textContent = "Starting…"; DB.rt = "local"; save(); await stFetch("/cz/run", {body:{key:arg}}); S.loaded = S.loaded === "local" ? null : S.loaded; await stationRefresh(); await loadRuntime("local"); }
-    else if (act === "lan"){ await stFetch("/cz/lan", {body:{on:arg === "on"}}); ST.pair = null; }
-    else if (act === "paircode"){ ST.pair = await stFetch("/cz/pair/start", {body:arg === "wifi" ? {via:"wifi", lan:true} : {via:"wireguard"}}); }
+    if (act === "install") await stFetch("/igloo/models/install", {body:{key:arg}});
+    else if (act === "pause") await stFetch("/igloo/models/pause", {body:{key:arg}});
+    else if (act === "remove") await stFetch("/igloo/models/" + encodeURIComponent(arg), {method:"DELETE"});
+    else if (act === "stop") await stFetch("/igloo/stop", {method:"POST"});
+    else if (act === "run"){ t.disabled = true; t.textContent = "Starting…"; DB.rt = "local"; save(); await stFetch("/igloo/run", {body:{key:arg}}); S.loaded = S.loaded === "local" ? null : S.loaded; await stationRefresh(); await loadRuntime("local"); }
+    else if (act === "lan"){ await stFetch("/igloo/lan", {body:{on:arg === "on"}}); ST.pair = null; }
+    else if (act === "paircode"){ ST.pair = await stFetch("/igloo/pair/start", {body:arg === "wifi" ? {via:"wifi", lan:true} : {via:"wireguard"}}); }
     else if (act === "pairdone") ST.pair = null;
     else if (act === "where") ST.where = arg;
-    else if (act === "away"){ ST.pair = null; await stFetch("/cz/tunnel", {body:{away:arg === "on"}}); }
-    else if (act === "phone"){ ST.pair = null; await stFetch("/cz/tunnel", {body:{on:false}}); await stFetch("/cz/lan", {body:{on:false}}); }
-    else if (act === "unpair") await stFetch("/cz/devices/" + encodeURIComponent(arg), {method:"DELETE"});
-    else if (act === "app"){ const [k, v] = arg.split(":"); ST.app = await stFetch("/cz/app", {body:k === "install" ? {install:true} : k === "check" ? {check:true} : {[k]:v === "on"}}); if (k === "install") toast("Restarting to update…"); if (k === "check") toast("Checking for updates…"); }
+    else if (act === "away"){ ST.pair = null; await stFetch("/igloo/tunnel", {body:{away:arg === "on"}}); }
+    else if (act === "phone"){ ST.pair = null; await stFetch("/igloo/tunnel", {body:{on:false}}); await stFetch("/igloo/lan", {body:{on:false}}); }
+    else if (act === "unpair") await stFetch("/igloo/devices/" + encodeURIComponent(arg), {method:"DELETE"});
+    else if (act === "app"){ const [k, v] = arg.split(":"); ST.app = await stFetch("/igloo/app", {body:k === "install" ? {install:true} : k === "check" ? {check:true} : {[k]:v === "on"}}); if (k === "install") toast("Restarting to update…"); if (k === "check") toast("Checking for updates…"); }
   } catch (e) { toast(e.message); }
   await stationRefresh(); renderConsole();
 }
@@ -401,7 +401,7 @@ document.addEventListener("click", e => {
 });
 document.addEventListener("change", async e => {
   if (e.target.id === "suModel"){ SU.model = e.target.value; e.target.blur(); return renderSetup(); }
-  if (e.target.dataset?.stsel === "idle"){ try { ST.app = await stFetch("/cz/app", {body:{idleMin:+e.target.value}}); } catch (err) { toast(err.message); } e.target.blur(); renderConsole(); }
+  if (e.target.dataset?.stsel === "idle"){ try { ST.app = await stFetch("/igloo/app", {body:{idleMin:+e.target.value}}); } catch (err) { toast(err.message); } e.target.blur(); renderConsole(); }
 });
 document.addEventListener("submit", async e => {
   const f = e.target.closest("[data-stform]"); if (!f) return; e.preventDefault();
@@ -412,9 +412,9 @@ document.addEventListener("submit", async e => {
     return;
   }
   try {
-    if (f.dataset.stform === "host"){ await stFetch("/cz/tunnel", {body:{host:f.host.value}}); ST.pair = null; toast(f.host.value.trim() ? "Saved. Add the phone again to give it this address." : "Cleared"); }
-    else if (f.dataset.stform === "add"){ const repo = f.repo.value.trim(); if (!repo) return; await stFetch("/cz/models/add", {body:{repo}}); toast("Added. Press Install on its row."); }
-    else { const j = await stFetch("/cz/server", {body:{url:f.url.value.trim()}}); toast(j.models?.length ? `Found ${j.models.length} models on that server` : "Server removed"); }
+    if (f.dataset.stform === "host"){ await stFetch("/igloo/tunnel", {body:{host:f.host.value}}); ST.pair = null; toast(f.host.value.trim() ? "Saved. Add the phone again to give it this address." : "Cleared"); }
+    else if (f.dataset.stform === "add"){ const repo = f.repo.value.trim(); if (!repo) return; await stFetch("/igloo/models/add", {body:{repo}}); toast("Added. Press Install on its row."); }
+    else { const j = await stFetch("/igloo/server", {body:{url:f.url.value.trim()}}); toast(j.models?.length ? `Found ${j.models.length} models on that server` : "Server removed"); }
   } catch (err) { toast(err.message); }
   document.activeElement?.blur?.(); await stationRefresh(); renderConsole();
 });

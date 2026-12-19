@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-/* Cartridge Zone Station: the local half of the desktop app. No dependencies; Node 20 or newer.
+/* Igloo Station: the local half of the desktop app. No dependencies; Node 20 or newer.
 
    It does five things on the player's own computer:
      1. downloads and manages models (GGUF files from Hugging Face, resumable, checksummed);
      2. runs one of them with llama.cpp's llama-server, or forwards to a server the player already runs (Ollama, LM Studio);
      3. answers the OpenAI chat API on http://127.0.0.1:7717/v1, which is the whole interface a game needs;
-     4. serves the Cartridge Zone page, so the desktop window, a browser tab and a paired phone all play through this model;
+     4. serves the Igloo page, so the desktop window, a browser tab and a paired phone all play through this model;
      5. keeps a library of carts and games on disk.
 
    Who may do what:
@@ -110,9 +110,9 @@ function mockText(b, n){
 }
 
 export async function createStation(opts = {}){
-  const home = opts.home || process.env.CZ_HOME || path.join(os.homedir(), ".cartridge-zone");
+  const home = opts.home || process.env.IGLOO_HOME || path.join(os.homedir(), ".igloo");
   const root = opts.root || path.resolve(HERE, "..");
-  const hf = String(opts.hf || process.env.CZ_HF || "https://huggingface.co").replace(/\/+$/, "");
+  const hf = String(opts.hf || process.env.IGLOO_HF || "https://huggingface.co").replace(/\/+$/, "");
   const webOrigins = new Set(opts.origins || ["https://cpaik.github.io"]);
   const modelsDir = path.join(home, "models"), libDir = path.join(home, "library"), cfgFile = path.join(home, "station.json");
   await fsp.mkdir(modelsDir, {recursive: true}); await fsp.mkdir(libDir, {recursive: true});
@@ -273,10 +273,10 @@ export async function createStation(opts = {}){
   /* ---------- running a model ---------- */
   const freePort = () => new Promise((res, rej) => { const s = net.createServer(); s.once("error", rej); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => res(p)); }); });
   /* Where the engine is. In order: one named outright, the one shipped inside the app, one this station fetched earlier,
-     one the player put in ~/.cartridge-zone/bin. If there is none, fetch the pinned build once (see engine.mjs). */
+     one the player put in ~/.igloo/bin. If there is none, fetch the pinned build once (see engine.mjs). */
   const engineHome = path.join(home, "engine", (opts.enginePin || ENGINE).tag);
   function engineNow(){
-    const named = opts.llamaBin || process.env.CZ_LLAMA_SERVER;
+    const named = opts.llamaBin || process.env.IGLOO_LLAMA_SERVER;
     if (named) return {bin: named, dir: path.isAbsolute(named) ? path.dirname(named) : ""};
     return findEngine([...(opts.engineDirs || []), engineHome, path.join(home, "bin")]);
   }
@@ -324,7 +324,7 @@ export async function createStation(opts = {}){
           let log = ""; const keep = d => { log = (log + d).slice(-3000); };
           child.stdout.on("data", keep); child.stderr.on("data", keep);
           const failed = new Promise((_, rej) => {
-            child.once("error", e => rej(new HttpError(500, e.code === "ENOENT" ? "Couldn't find the model engine (llama-server). Reinstall Cartridge Zone, or set CZ_LLAMA_SERVER to the path of llama-server." : `Couldn't start the model engine: ${e.message}`, "no_llama")));
+            child.once("error", e => rej(new HttpError(500, e.code === "ENOENT" ? "Couldn't find the model engine (llama-server). Reinstall Igloo, or set IGLOO_LLAMA_SERVER to the path of llama-server." : `Couldn't start the model engine: ${e.message}`, "no_llama")));
             child.once("exit", code => rej(new HttpError(500, `${m.name} stopped while loading (exit ${code}). ${log.trim().split("\n").slice(-3).join(" ").slice(0, 400)}`)));
           });
           const healthy = (async () => {
@@ -352,7 +352,7 @@ export async function createStation(opts = {}){
     if (st.running) return;
     if (st.startP){ await st.startP.catch(() => {}); if (st.running) return; }
     const have = (await listModels()).filter(m => m.installed), pick = have.find(m => m.key === cfg.last) || have[0];
-    if (!pick) throw new HttpError(503, "No model is installed on this computer yet. Open Cartridge Zone on it and finish setting up.", "no_model");
+    if (!pick) throw new HttpError(503, "No model is installed on this computer yet. Open Igloo on it and finish setting up.", "no_model");
     await runModel(pick.key);
   }
   /* The app lives in the tray, so a model nobody is using shouldn't sit in memory. The next request starts it again. */
@@ -391,7 +391,7 @@ export async function createStation(opts = {}){
   }
   async function complete(body, signal){
     const t0 = Date.now(), u = await upstream({...body, stream: false}, signal);
-    if (u.mock !== undefined) return {id: "cz-mock", object: "chat.completion", created: Math.floor(t0 / 1000), model: u.run.model, choices: [{index: 0, message: {role: "assistant", content: u.mock}, finish_reason: "stop"}], usage: {prompt_tokens: 0, completion_tokens: u.mock.split(/\s+/).length, extra: {decode_tokens_per_s: 60}}};
+    if (u.mock !== undefined) return {id: "igloo-mock", object: "chat.completion", created: Math.floor(t0 / 1000), model: u.run.model, choices: [{index: 0, message: {role: "assistant", content: u.mock}, finish_reason: "stop"}], usage: {prompt_tokens: 0, completion_tokens: u.mock.split(/\s+/).length, extra: {decode_tokens_per_s: 60}}};
     const j = await u.r.json();
     if (j.usage){ j.usage.extra = {decode_tokens_per_s: j.timings?.predicted_per_second || speedOf(j.usage.completion_tokens || 0, t0), ...j.usage.extra}; noteSpeed(u.run, j.usage.extra.decode_tokens_per_s, j.usage.completion_tokens || 0, !!j.timings?.predicted_per_second); }
     return j;
@@ -402,8 +402,8 @@ export async function createStation(opts = {}){
     const send = o => res.write("data: " + JSON.stringify(o) + "\n\n");
     let tokens = 0, first = 0, sawUsage = false, tps = 0;
     if (u.mock !== undefined){
-      for (const w of u.mock.split(/(?<=\s)/)){ if (signal.aborted) return; send({id: "cz-mock", object: "chat.completion.chunk", model: u.run.model, choices: [{index: 0, delta: {content: w}, finish_reason: null}]}); tokens++; await sleep(opts.mockDelay ?? 15); }
-      send({id: "cz-mock", object: "chat.completion.chunk", model: u.run.model, choices: [{index: 0, delta: {}, finish_reason: "stop"}]});
+      for (const w of u.mock.split(/(?<=\s)/)){ if (signal.aborted) return; send({id: "igloo-mock", object: "chat.completion.chunk", model: u.run.model, choices: [{index: 0, delta: {content: w}, finish_reason: null}]}); tokens++; await sleep(opts.mockDelay ?? 15); }
+      send({id: "igloo-mock", object: "chat.completion.chunk", model: u.run.model, choices: [{index: 0, delta: {}, finish_reason: "stop"}]});
     } else {
       const dec = new TextDecoder(); let buf = "";
       for await (const chunk of u.r.body){
@@ -432,7 +432,7 @@ export async function createStation(opts = {}){
   const tunnelHome = path.join(home, "tunnel", (opts.tunnelPin || TUNNEL).tag), tunnelConf = path.join(home, "tunnel.conf");
   let tunnelPort = 0, tunnelChild = null, tunnelGen = 0;
   function tunnelBinNow(){
-    const named = opts.tunnelBin || process.env.CZ_WIREPROXY;
+    const named = opts.tunnelBin || process.env.IGLOO_WIREPROXY;
     return named ? {bin: named} : findTunnel([...(opts.tunnelDirs || []), tunnelHome, path.join(home, "bin")]);
   }
   function ensureTunnelBin(){
@@ -467,7 +467,7 @@ export async function createStation(opts = {}){
       const child = tunnelChild = spawn(bin, ["-c", tunnelConf], {stdio: ["ignore", "ignore", "pipe"]});
       let log = ""; child.stderr.on("data", d => { log = (log + d).slice(-2000); });
       const gone = why => { if (tunnelChild === child){ tunnelChild = null; st.tunnel.running = false; st.tunnel.error = why; } };
-      child.once("error", e => gone(e.code === "ENOENT" ? "Couldn't find the WireGuard helper (wireproxy). Reinstall Cartridge Zone, or set CZ_WIREPROXY to its path." : `Couldn't start the WireGuard helper: ${e.message}`));
+      child.once("error", e => gone(e.code === "ENOENT" ? "Couldn't find the WireGuard helper (wireproxy). Reinstall Igloo, or set IGLOO_WIREPROXY to its path." : `Couldn't start the WireGuard helper: ${e.message}`));
       child.once("exit", code => gone(`The WireGuard helper stopped (exit ${code}). ${log.trim().split("\n").slice(-2).join(" ").slice(0, 300)}`));
       st.tunnel.running = true;
     } catch (e) { st.tunnel.error = e.message; }
@@ -504,7 +504,7 @@ export async function createStation(opts = {}){
     }
     if (st.away.state !== "open") st.away = {state: "trying", address: "", via: "", error: ""};
     try {
-      const m = await openPort(t.port, {name: "Cartridge Zone", ...opts.portmap});
+      const m = await openPort(t.port, {name: "Igloo", ...opts.portmap});
       if (gen !== awayGen) return void m.close();
       awayMap = m;
       st.away = isPublicIp(m.address) ? {state: "open", address: `${m.address}:${m.port}`, via: m.via, error: ""}
@@ -544,7 +544,7 @@ export async function createStation(opts = {}){
   }
   async function pair(b, origin, tunnel){
     const p = st.pair;
-    if (!p || Date.now() > p.expires){ st.pair = null; throw new HttpError(410, "There's no pairing code waiting. On your computer, open Cartridge Zone, go to Models and press Add a phone.", "no_code"); }
+    if (!p || Date.now() > p.expires){ st.pair = null; throw new HttpError(410, "There's no pairing code waiting. On your computer, open Igloo, go to Models and press Add a phone.", "no_code"); }
     if (p.via === "wireguard" && !tunnel) throw new HttpError(403, "This code is for a phone connected with WireGuard. Switch the tunnel on in the WireGuard app first.", "tunnel_only");
     const byKey = typeof b.key === "string" && b.key.length > 0;
     const got = byKey ? Buffer.from(sha(b.key)) : Buffer.from(String(b.code ?? "").replace(/\D/g, "").padEnd(6, "x").slice(0, 6)), want = Buffer.from(byKey ? sha(p.key) : p.code);
@@ -635,7 +635,7 @@ export async function createStation(opts = {}){
   }
 
   /* ---------- http ---------- */
-  const status = () => ({app: "cartridge-zone-station", version: VERSION, name: cfg.name, mock: !!opts.mock,
+  const status = () => ({app: "igloo-station", version: VERSION, name: cfg.name, mock: !!opts.mock,
     setup: {done: !!cfg.setup.done, ...st.setup}, engine: st.engine, idled: st.idled || "", devices: cfg.devices.length,
     running: st.running ? {key: st.running.key, name: st.running.name, kind: st.running.kind} : null, starting: st.starting?.key || null, error: st.error,
     downloads: st.downloads, waiting: st.waiting, last: cfg.last, lan: {on: cfg.lan, urls: cfg.lan ? lanUrls() : []}, server: cfg.server?.url || "",
@@ -694,7 +694,7 @@ export async function createStation(opts = {}){
     const level = loop && (!origin || own) && (!site || site === "same-origin" || site === "none") ? "admin" : device ? "play" : loop && localDev ? "play" : "none";
     if (device && Date.now() - device.last > 60000){ device.last = Date.now(); saveCfg(); }
     const need = l => {
-      if (l === "admin" && level !== "admin") throw new HttpError(403, "Only Cartridge Zone on the computer itself can do that.", "admin_only");
+      if (l === "admin" && level !== "admin") throw new HttpError(403, "Only Igloo on the computer itself can do that.", "admin_only");
       if (l === "play" && level === "none") throw new HttpError(401, "Pair this device with your computer first.", "pair");
     };
     const ok = (o = {ok: true}) => sendJson(res, 200, o);
@@ -704,7 +704,7 @@ export async function createStation(opts = {}){
       if (p === "/" || p === "/index.html" || p === "/dev.html") return sendPage(res);
       const font = /^\/fonts\/([\w-]+\.(?:woff2|css|txt))$/.exec(p);
       if (font) return sendFile(res, path.join(fontsDir, font[1]), {"cache-control": "max-age=86400"});
-      if (p === "/sdk/cartridge.js") return sendFile(res, path.join(root, "sdk", "cartridge.js"), allowed ? {} : {"access-control-allow-origin": "*"});
+      if (p === "/sdk/igloo.js") return sendFile(res, path.join(root, "sdk", "igloo.js"), allowed ? {} : {"access-control-allow-origin": "*"});
       const m = /^\/(games|community)\/([\w.\-/]+)$/.exec(p);
       if (m && !p.includes("..")) return sendFile(res, path.join(root, m[1], m[2]), {"content-security-policy": "sandbox allow-scripts allow-forms allow-modals"});   // game files never run with this origin's rights
     }
@@ -713,7 +713,7 @@ export async function createStation(opts = {}){
     if (p === "/v1/models" && method === "GET"){
       need("play");
       const list = await listModels();
-      return ok({object: "list", data: list.filter(m => m.installed).sort((a, b) => b.running - a.running).map(m => ({id: m.key, object: "model", owned_by: "cartridge-zone", name: m.name, tier: m.tier, ready: m.running}))});
+      return ok({object: "list", data: list.filter(m => m.installed).sort((a, b) => b.running - a.running).map(m => ({id: m.key, object: "model", owned_by: "igloo", name: m.name, tier: m.tier, ready: m.running}))});
     }
     if (p === "/v1/chat/completions" && method === "POST"){
       need("play");
@@ -740,35 +740,35 @@ export async function createStation(opts = {}){
     }
 
     /* the station's own interface */
-    if (p === "/cz/hello" && method === "GET") return ok({app: "cartridge-zone-station", version: VERSION, name: cfg.name, level, device: device ? {id: device.id, name: device.name} : null, running: st.running?.name || null});
-    if (p === "/cz/pair" && method === "POST") return ok(await pair(await readJson(req), origin, !!tunnel));
-    if (p === "/cz/status" && method === "GET"){ need("play"); return ok(status()); }
-    if (p === "/cz/models" && method === "GET"){ need("play"); return ok({tiers: TIERS, order: TIER_ORDER, models: await listModels(), status: status()}); }
-    if (p === "/cz/run" && method === "POST"){ need("play"); await runModel(String((await readJson(req)).key || "")); return ok(status()); }
-    if (p === "/cz/library" && method === "GET"){ need("play"); return ok({items: await libList()}); }
-    const lib = /^\/cz\/library\/([^/]+)$/.exec(p);
+    if (p === "/igloo/hello" && method === "GET") return ok({app: "igloo-station", version: VERSION, name: cfg.name, level, device: device ? {id: device.id, name: device.name} : null, running: st.running?.name || null});
+    if (p === "/igloo/pair" && method === "POST") return ok(await pair(await readJson(req), origin, !!tunnel));
+    if (p === "/igloo/status" && method === "GET"){ need("play"); return ok(status()); }
+    if (p === "/igloo/models" && method === "GET"){ need("play"); return ok({tiers: TIERS, order: TIER_ORDER, models: await listModels(), status: status()}); }
+    if (p === "/igloo/run" && method === "POST"){ need("play"); await runModel(String((await readJson(req)).key || "")); return ok(status()); }
+    if (p === "/igloo/library" && method === "GET"){ need("play"); return ok({items: await libList()}); }
+    const lib = /^\/igloo\/library\/([^/]+)$/.exec(p);
     if (lib && method === "GET"){ need("play"); if (!ID.test(lib[1])) throw new HttpError(404, "Not found."); try { return ok(JSON.parse(await fsp.readFile(libFile(lib[1]), "utf8"))); } catch { throw new HttpError(404, "That isn't in the library."); } }
 
-    if (p.startsWith("/cz/")){
+    if (p.startsWith("/igloo/")){
       need("admin");
-      if (p === "/cz/stop" && method === "POST"){ await stopModel(); return ok(status()); }
-      if (p === "/cz/pair/start" && method === "POST") return ok(await pairStart(await readJson(req)));
-      if (p === "/cz/pair/start" && method === "GET") return ok({pair: st.pair && Date.now() < st.pair.expires ? pairInfo() : null});
-      if (p === "/cz/tunnel" && method === "POST"){ const b = await readJson(req); await setTunnel(typeof b.on === "boolean" ? b.on : cfg.tunnel.on, b); return ok(status()); }
-      if (p === "/cz/setup" && method === "GET") return ok(await setupInfo());
-      if (p === "/cz/setup" && method === "POST"){
+      if (p === "/igloo/stop" && method === "POST"){ await stopModel(); return ok(status()); }
+      if (p === "/igloo/pair/start" && method === "POST") return ok(await pairStart(await readJson(req)));
+      if (p === "/igloo/pair/start" && method === "GET") return ok({pair: st.pair && Date.now() < st.pair.expires ? pairInfo() : null});
+      if (p === "/igloo/tunnel" && method === "POST"){ const b = await readJson(req); await setTunnel(typeof b.on === "boolean" ? b.on : cfg.tunnel.on, b); return ok(status()); }
+      if (p === "/igloo/setup" && method === "GET") return ok(await setupInfo());
+      if (p === "/igloo/setup" && method === "POST"){
         const b = await readJson(req);
         if (b.skip === true){ cfg.setup = {done: true, at: Date.now(), model: ""}; await saveCfg(); } else setupStart(b);
         return ok(status());
       }
-      if (p === "/cz/app" && method === "GET") return ok(appInfo());
-      if (p === "/cz/app" && method === "POST"){ await appSet(await readJson(req)); return ok(appInfo()); }
-      if (p === "/cz/devices" && method === "GET") return ok({devices: cfg.devices.map(d => ({id: d.id, name: d.name, at: d.at, last: d.last, origin: d.origin, via: d.peer ? "wireguard" : "wifi"}))});
-      const dev = /^\/cz\/devices\/([0-9a-f]+)$/.exec(p);
+      if (p === "/igloo/app" && method === "GET") return ok(appInfo());
+      if (p === "/igloo/app" && method === "POST"){ await appSet(await readJson(req)); return ok(appInfo()); }
+      if (p === "/igloo/devices" && method === "GET") return ok({devices: cfg.devices.map(d => ({id: d.id, name: d.name, at: d.at, last: d.last, origin: d.origin, via: d.peer ? "wireguard" : "wifi"}))});
+      const dev = /^\/igloo\/devices\/([0-9a-f]+)$/.exec(p);
       if (dev && method === "DELETE"){ await removeDevice(dev[1]); return ok(); }
-      if (p === "/cz/lan" && method === "POST"){ await setLan(!!(await readJson(req)).on); return ok(status()); }
-      if (p === "/cz/name" && method === "POST"){ cfg.name = clean((await readJson(req)).name, 40) || cfg.name; await saveCfg(); return ok(status()); }
-      if (p === "/cz/server" && method === "POST"){
+      if (p === "/igloo/lan" && method === "POST"){ await setLan(!!(await readJson(req)).on); return ok(status()); }
+      if (p === "/igloo/name" && method === "POST"){ cfg.name = clean((await readJson(req)).name, 40) || cfg.name; await saveCfg(); return ok(status()); }
+      if (p === "/igloo/server" && method === "POST"){
         const b = await readJson(req), u = String(b.url || "").trim().replace(/\/+$/, "");
         if (u && !/^https?:\/\/[^\s/]+(\/[^\s]*)?$/.test(u)) throw new HttpError(400, "That doesn't look like a server address. Ollama's is http://localhost:11434/v1.");
         if (st.running?.kind === "server") await stopModel();
@@ -776,13 +776,13 @@ export async function createStation(opts = {}){
         if (u && !st.external.length) throw new HttpError(502, `Saved, but ${u} didn't list any models. Is it running?`, "no_models");
         return ok({models: st.external});
       }
-      if (p === "/cz/tier" && method === "POST"){ const b = await readJson(req); if (TIER_ORDER.includes(b.tier) && typeof b.key === "string"){ cfg.tiers[b.key] = b.tier; await saveCfg(); } return ok(); }
-      if (p === "/cz/models/install" && method === "POST"){ install(String((await readJson(req)).key || "")); return ok(status()); }
-      if (p === "/cz/models/pause" && method === "POST"){ st.aborts[String((await readJson(req)).key || "")]?.abort(); return ok(status()); }
-      if (p === "/cz/models/add" && method === "POST") return ok({key: await addModel(await readJson(req))});
-      const mod = /^\/cz\/models\/([^/]+)$/.exec(p);
+      if (p === "/igloo/tier" && method === "POST"){ const b = await readJson(req); if (TIER_ORDER.includes(b.tier) && typeof b.key === "string"){ cfg.tiers[b.key] = b.tier; await saveCfg(); } return ok(); }
+      if (p === "/igloo/models/install" && method === "POST"){ install(String((await readJson(req)).key || "")); return ok(status()); }
+      if (p === "/igloo/models/pause" && method === "POST"){ st.aborts[String((await readJson(req)).key || "")]?.abort(); return ok(status()); }
+      if (p === "/igloo/models/add" && method === "POST") return ok({key: await addModel(await readJson(req))});
+      const mod = /^\/igloo\/models\/([^/]+)$/.exec(p);
       if (mod && method === "DELETE"){ if (!ID.test(mod[1])) throw new HttpError(404, "Unknown model."); await removeModel(mod[1]); return ok(status()); }
-      if (p === "/cz/library" && method === "POST") return ok(await libPut(await readJson(req, 3e6)));
+      if (p === "/igloo/library" && method === "POST") return ok(await libPut(await readJson(req, 3e6)));
       if (lib && method === "DELETE"){ if (ID.test(lib[1])) await fsp.rm(libFile(lib[1]), {force: true}); return ok(); }
     }
     throw new HttpError(404, "Not found. Games use POST /v1/chat/completions, GET /v1/models, or POST /ask.");
@@ -825,7 +825,7 @@ export async function createStation(opts = {}){
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)){
   const a = process.argv.slice(2), val = k => { const i = a.indexOf(k); return i >= 0 ? a[i + 1] : undefined; };
   const station = await createStation({port: val("--port") ? +val("--port") : undefined, lan: a.includes("--lan") || undefined, mock: a.includes("--mock"), mockFresh: a.includes("--fresh"), home: val("--home"), page: val("--page"), catalogUrl: a.includes("--mock") ? "" : CATALOG_URL});
-  console.log(`Cartridge Zone is running at ${station.url}${station.cfg.lan ? "\nOn your phone (same Wi-Fi): " + station.lanUrls().join("  ") : ""}`);
+  console.log(`Igloo is running at ${station.url}${station.cfg.lan ? "\nOn your phone (same Wi-Fi): " + station.lanUrls().join("  ") : ""}`);
   const stop = async () => { await station.close(); process.exit(0); };
   process.on("SIGINT", stop); process.on("SIGTERM", stop);
 }

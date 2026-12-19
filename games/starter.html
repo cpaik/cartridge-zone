@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>My Cartridge Zone game</title>
+<title>My Igloo game</title>
 <style>
   body{margin:0;min-height:100vh;display:grid;place-items:center;background:#16171b;color:#efede6;font:17px/1.5 system-ui,sans-serif;padding:20px}
   main{width:min(520px,100%);display:grid;gap:12px}
@@ -19,7 +19,7 @@
   <form id="f"><input id="say" placeholder="Type here" aria-label="Your move"><button>Send</button></form>
 </main>
 <script>
-// Your game can call the standard OpenAI chat API. Cartridge Zone answers it with the model
+// Your game can call the standard OpenAI chat API. Igloo answers it with the model
 // running on the player's own GPU. No API key, no server, and no network access from the game.
 const history = [{role: "system", content: "You are a friendly innkeeper in a fantasy tavern. Reply in one or two sentences."}];
 document.getElementById("f").onsubmit = async e => {

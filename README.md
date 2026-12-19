@@ -1,4 +1,6 @@
-# Cartridge Zone
+# Igloo
+
+*Formerly Cartridge Zone. The repository and the site address still carry the old name.*
 
 A prototype "Newgrounds for local AI": a game portal where every game runs on a small open model inside the player's browser, using WebGPU. Nothing runs on a server.
 
@@ -66,7 +68,7 @@ Carts you keep on the computer appear on the phone.
 - *The model list* (`desktop/catalog.json`) is also fetched from this repository once a day, so a new model or a repo that moved doesn't need a new app. That file can only name models. It cannot add engine options, and a model is only ever downloaded when you ask.
 - *The engine* is pinned to one llama.cpp release with a checksum per platform (`desktop/engine.mjs`), and the WireGuard helper to one wireproxy release (`desktop/tunnel.mjs`). They change only with a new version of the app.
 
-**Models live on disk, outside the browser,** in `~/.cartridge-zone/models`. The Models page lists what is installed and what is available, with resumable, checksummed downloads from Hugging Face. Because nothing has to fit in a browser tab there is a fourth tier, **Studio**, for models like Muse Glimmer 30B; a Studio model is never downloaded unasked. You can add any GGUF repo by name, a `.gguf` file you already have, or point the app at Ollama or LM Studio and use their models from the same list.
+**Models live on disk, outside the browser,** in `~/.igloo/models`. The Models page lists what is installed and what is available, with resumable, checksummed downloads from Hugging Face. Because nothing has to fit in a browser tab there is a fourth tier, **Studio**, for models like Muse Glimmer 30B; a Studio model is never downloaded unasked. You can add any GGUF repo by name, a `.gguf` file you already have, or point the app at Ollama or LM Studio and use their models from the same list.
 
 **Who can use it.** The app's own page on the computer can do everything. A paired device, or a page served from `localhost` (a developer's game), can chat and start an installed model. Nobody else gets past hello: other sites are refused, the port is closed to the network until phone play is on, and only a hash of each device's token is stored.
 
@@ -87,7 +89,7 @@ npm run demo:first-run    # the same, starting from the first-run screen with pr
 node station.mjs          # no window: just the local service, at http://127.0.0.1:7717
 ```
 
-`node station.mjs` needs only Node 20 and has no dependencies. If it finds no engine or WireGuard helper it downloads the pinned builds itself into `~/.cartridge-zone`. To use your own, set `CZ_LLAMA_SERVER` to the path of `llama-server` and `CZ_WIREPROXY` to the path of `wireproxy`.
+`node station.mjs` needs only Node 20 and has no dependencies. If it finds no engine or WireGuard helper it downloads the pinned builds itself into `~/.igloo`. To use your own, set `IGLOO_LLAMA_SERVER` to the path of `llama-server` and `IGLOO_WIREPROXY` to the path of `wireproxy`.
 
 ### Releasing the desktop app
 
@@ -108,18 +110,18 @@ node station.mjs          # no window: just the local service, at http://127.0.0
 A game needs one call. Include the SDK and ask for words:
 
 ```html
-<script src="http://127.0.0.1:7717/sdk/cartridge.js"></script>
+<script src="http://127.0.0.1:7717/sdk/igloo.js"></script>
 <script type="module">
-  const line = await cartridge.chat([{role: "user", content: "Greet the hero."}]);
-  const mood = await cartridge.json([{role: "user", content: "How does the innkeeper feel?"}],
+  const line = await igloo.chat([{role: "user", content: "Greet the hero."}]);
+  const mood = await igloo.json([{role: "user", content: "How does the innkeeper feel?"}],
                                     {type: "object", properties: {mood: {type: "string", enum: ["warm", "wary"]}}});
-  for await (const piece of cartridge.stream([{role: "user", content: "Describe the cave."}])) print(piece);
+  for await (const piece of igloo.stream([{role: "user", content: "Describe the cave."}])) print(piece);
 </script>
 ```
 
 - **No key, no account, no bill.** The words come from whatever model the player is running on their own machine.
 - **See it live.** The app's *Developers* page has these samples with copy buttons and a *Try it* box that calls the model you have running.
-- **The same code runs everywhere.** On your dev server (any `localhost` port) it talks to the desktop app. Uploaded to Cartridge Zone, the platform has already provided `cartridge` and the SDK steps aside; there the game also gets medals, scores, saves and voices.
+- **The same code runs everywhere.** On your dev server (any `localhost` port) it talks to the desktop app. Uploaded to Igloo, the platform has already provided `igloo` and the SDK steps aside; there the game also gets medals, scores, saves and voices.
 - **Not a web game?** The desktop app speaks the OpenAI chat API at `http://127.0.0.1:7717/v1`, so any OpenAI client works with that base URL and any key. For engines where building JSON is a chore there is `POST /ask` with `{"prompt": "..."}`, which answers `{"text": "..."}`; add a `"schema"` and you also get `"data"`.
 - Requests are answered one at a time, in order, so a game never has to manage the GPU.
 
@@ -134,7 +136,7 @@ A game needs one call. Include the SDK and ask for words:
 - `src/club.js`: coins, the shop, the daily challenge, favourites and challenge links
 - `src/station.js`: the page's side of the desktop app (finding it, pairing, first-run setup, the Models panel, the Developers page)
 - `desktop/station.mjs`: the desktop app's local service. `desktop/catalog.json` (+ `catalog.mjs`): its model list. `desktop/engine.mjs`: the pinned llama.cpp build and how it is fetched. `desktop/hardware.mjs`: what this computer can run. `desktop/qr.mjs`: QR codes. `desktop/tunnel.mjs`: the phone's WireGuard tunnel (keys, profiles, the pinned helper). `desktop/portmap.mjs`: asking the router for a port (UPnP, NAT-PMP). `desktop/main.cjs`: the Electron window, tray and updater. `desktop/fonts/`: the page's fonts, bundled.
-- `sdk/cartridge.js`: the game SDK
+- `sdk/igloo.js`: the game SDK
 - `src/carts.js`: the four built-in games and the editor templates, in the same v3 format players use
 - `src/format.js`: cart format v3 sanitising and validation, shared with the shelf Action
 - `src/editor.js`: the cart maker, health check and test bench
@@ -175,9 +177,9 @@ Any self-contained HTML game that calls the OpenAI chat API runs at `#upload`, u
 
 - `POST /v1/chat/completions`, including `stream: true` and `response_format` JSON mode
 - `GET /v1/models`
-- the official `openai` JS SDK with `baseURL: "https://cartridge.local/v1"`
+- the official `openai` JS SDK with `baseURL: "https://igloo.local/v1"`
 
-Calls are answered by the model on the player's GPU, through a bridge from the sandboxed frame. Games run with `sandbox="allow-scripts allow-forms allow-modals allow-pointer-lock"` and automatically get a **strict offline** CSP (zero network access) unless they import from allowed public script CDNs, in which case they are clearly labeled and still run with `connect-src 'none'`. Uploaded games also get a collapsible **Model Inspector** for live debugging, custom cover/tags metadata, and helper APIs: `cartridge.chat()`, `cartridge.stream()`, `cartridge.json()`, `cartridge.classify()`, `cartridge.player()`, `cartridge.unlockMedal()`, `cartridge.postScore()`, `cartridge.save()`, and `cartridge.load()`. `cartridge.speak(text, {voice, speed})` reads a line aloud with the player's chosen voice engine (it does nothing if they have voices off), and `cartridge.voices()` lists what's available. See `games/zoltar.html` and `games/starter.html`.
+Calls are answered by the model on the player's GPU, through a bridge from the sandboxed frame. Games run with `sandbox="allow-scripts allow-forms allow-modals allow-pointer-lock"` and automatically get a **strict offline** CSP (zero network access) unless they import from allowed public script CDNs, in which case they are clearly labeled and still run with `connect-src 'none'`. Uploaded games also get a collapsible **Model Inspector** for live debugging, custom cover/tags metadata, and helper APIs: `igloo.chat()`, `igloo.stream()`, `igloo.json()`, `igloo.classify()`, `igloo.player()`, `igloo.unlockMedal()`, `igloo.postScore()`, `igloo.save()`, and `igloo.load()`. `igloo.speak(text, {voice, speed})` reads a line aloud with the player's chosen voice engine (it does nothing if they have voices off), and `igloo.voices()` lists what's available. See `games/zoltar.html` and `games/starter.html`.
 
 ## Players
 
@@ -193,7 +195,7 @@ Calls are answered by the model on the player's GPU, through a bridge from the s
 - **Discovery:** one browse grid with search, sorting and tags, game pages with medals and reviews, and creator pages.
 - **Community votes and reviews:** community games show votes and reviews read from their GitHub submission issues (reactions and comments), so there's no server to run.
 
-Uploaded games get the same features through `cartridge.player()`, `cartridge.unlockMedal()`, `cartridge.postScore()`, `cartridge.save()` and `cartridge.load()`. Everything here is stored in the player's own browser.
+Uploaded games get the same features through `igloo.player()`, `igloo.unlockMedal()`, `igloo.postScore()`, `igloo.save()` and `igloo.load()`. Everything here is stored in the player's own browser.
 
 ## Share and publish
 

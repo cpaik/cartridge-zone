@@ -23,7 +23,7 @@ if (!app.requestSingleInstanceLock()) app.quit();
 app.on("second-instance", () => show());
 
 /* ---------- start at login ---------- */
-const autostartFile = path.join(os.homedir(), ".config", "autostart", "cartridge-zone.desktop");
+const autostartFile = path.join(os.homedir(), ".config", "autostart", "igloo.desktop");
 function autostart(){
   if (LINUX) return fs.existsSync(autostartFile);
   try { return app.getLoginItemSettings({args: ["--hidden"]}).openAtLogin; } catch { return false; }
@@ -33,7 +33,7 @@ function setAutostart(on){
   if (LINUX){
     if (!on) return fs.rmSync(autostartFile, {force: true});
     fs.mkdirSync(path.dirname(autostartFile), {recursive: true});
-    fs.writeFileSync(autostartFile, `[Desktop Entry]\nType=Application\nName=Cartridge Zone\nExec="${process.env.APPIMAGE || process.execPath}" --hidden\nX-GNOME-Autostart-enabled=true\n`);
+    fs.writeFileSync(autostartFile, `[Desktop Entry]\nType=Application\nName=Igloo\nExec="${process.env.APPIMAGE || process.execPath}" --hidden\nX-GNOME-Autostart-enabled=true\n`);
   } else app.setLoginItemSettings({openAtLogin: on, args: ["--hidden"]});
 }
 const startedHidden = () => process.argv.includes("--hidden") || (MAC && app.getLoginItemSettings().wasOpenedAtLogin);
@@ -80,7 +80,7 @@ const bridge = {
 function show(hash){
   if (!station) return;
   if (win){ if (hash) win.loadURL(station.url + "/" + hash); win.show(); win.focus(); return; }
-  win = new BrowserWindow({width: 1360, height: 900, minWidth: 380, minHeight: 600, backgroundColor: "#0b0c10", show: false, title: "Cartridge Zone", autoHideMenuBar: true,
+  win = new BrowserWindow({width: 1360, height: 900, minWidth: 380, minHeight: 600, backgroundColor: "#0b0c10", show: false, title: "Igloo", autoHideMenuBar: true,
     icon: LINUX ? path.join(__dirname, "assets", "icon.png") : undefined,
     // The page draws its own title bar (the dark header), so the app reads as one surface instead of a web page in a frame.
     ...(MAC ? {titleBarStyle: "hiddenInset", trafficLightPosition: {x: 16, y: 19}} : WIN ? {titleBarStyle: "hidden", titleBarOverlay: {color: "#101218", symbolColor: "#9aa0b0", height: 54}} : {}),
@@ -98,7 +98,7 @@ function refreshTray(){
   if (!tray) return;
   const s = station.status ? station.status() : {}, dl = Object.values(s.downloads || {}).find(d => !d.error && d.total);
   tray.setContextMenu(Menu.buildFromTemplate([
-    {label: "Open Cartridge Zone", click: () => show()},
+    {label: "Open Igloo", click: () => show()},
     {type: "separator"},
     {label: s.running ? `Running: ${s.running.name}` : s.starting ? "Starting a model…" : "No model running", enabled: false},
     ...(dl ? [{label: `Downloading: ${Math.round(dl.done / dl.total * 100)}%`, enabled: false}] : []),
@@ -109,10 +109,10 @@ function refreshTray(){
 }
 
 app.whenReady().then(async () => {
-  app.setAppUserModelId("zone.cartridge.desktop");
+  app.setAppUserModelId("io.github.cpaik.igloo");
   const {createStation, CATALOG_URL} = await import("./station.mjs");
   const opts = {mock, mockFresh: fresh, app: bridge, catalogUrl: mock ? "" : CATALOG_URL,
-    home: fresh ? fs.mkdtempSync(path.join(os.tmpdir(), "cz-demo-")) : undefined,
+    home: fresh ? fs.mkdtempSync(path.join(os.tmpdir(), "igloo-demo-")) : undefined,
     root: app.isPackaged ? path.join(process.resourcesPath, "site") : undefined,
     engineDirs: [app.isPackaged ? path.join(process.resourcesPath, "engine") : path.join(__dirname, "vendor", "engine", `${MAC ? "mac" : WIN ? "win" : process.platform}-${process.arch}`)],
     tunnelDirs: [app.isPackaged ? path.join(process.resourcesPath, "tunnel") : path.join(__dirname, "vendor", "tunnel", `${MAC ? "mac" : WIN ? "win" : process.platform}-${process.arch}`)]};
@@ -125,7 +125,7 @@ app.whenReady().then(async () => {
   try {
     const img = nativeImage.createFromPath(path.join(__dirname, "assets", MAC ? "trayTemplate.png" : "tray.png"));
     if (MAC) img.setTemplateImage(true);
-    tray = new Tray(img); tray.setToolTip("Cartridge Zone");
+    tray = new Tray(img); tray.setToolTip("Igloo");
     refreshTray(); setInterval(refreshTray, 5000).unref();
     tray.on("click", () => { if (!MAC) show(); });
   } catch { tray = null; }   // no tray on this desktop: closing the window quits
