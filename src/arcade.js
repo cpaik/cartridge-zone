@@ -109,8 +109,8 @@ const allGames = () => [...BUNDLED_GAMES.map(g => ({...g, bundled:true})), ...CO
 
 /* ---------- the bridge: parent side ---------- */
 const BR = {frame:null, game:null, live:0, queue:[], running:new Set(), calls:0, tokens:0, waiters:[], session:0, log:[]};
-/* How many of a game's requests run at once. A model in the page takes one at a time. The desktop app's engine answers a
-   few side by side, which is what lets a game ask three characters the same question without tripling the wait. */
+/* How many of a game's requests are out at once. A model in the page takes one at a time. The desktop app keeps its own
+   queue and answers in order, so a few can be handed to it together. */
 const bridgeLanes = () => !MOCK && S.loaded === "local" && ST.on ? 3 : 1;
 function bridgeTake(){ return new Promise(r => { const go = () => { BR.live++; r(); }; BR.live < bridgeLanes() ? go() : BR.queue.push(go); }); }
 function bridgeGive(){ BR.live = Math.max(0, BR.live - 1); const next = BR.queue.shift(); if (next) next(); }

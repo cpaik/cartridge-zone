@@ -286,7 +286,7 @@ if (typeof module !== "undefined") module.exports = Core;
     if (saved) st = saved;
     else {
       const seed = (Math.random() * 2 ** 31) | 0; let dress = null;
-      if (!noModel) try { $("#steps").textContent = "Casing the building and calling in three specialists…"; dress = Core.checkDress(await ai.json([{role: "system", content: "You invent details for a caper game. Answer with JSON only."}, {role: "user", content: Core.dressPrompt(Core.pickTraits(seed))}], Core.DRESS_SCHEMA, {temperature: 1, max_tokens: 300})); } catch {}
+      if (!noModel) try { $("#steps").textContent = "Casing the building and calling in three specialists…"; dress = Core.checkDress(await ai.json([{role: "system", content: "You invent details for a caper game. Answer with JSON only."}, {role: "user", content: Core.dressPrompt(Core.pickTraits(seed))}], Core.DRESS_SCHEMA, {temperature: 1, max_tokens: 300, reasoning_effort: "none"})); } catch {}
       st = Core.newJob(seed, dress || Core.fallbackDress());
     }
     $("#veil").hidden = true; $("#begin").disabled = $("#resume").disabled = false; $("#steps").textContent = ""; $("#log").textContent = "";
@@ -315,8 +315,9 @@ if (typeof module !== "undefined") module.exports = Core;
     $("#q").placeholder = over ? "The job is over." : busy ? "They're moving…" : `Talk to ${st.dress.crew.map(c => c.name).join(", ")}. One message is one beat.`;
   }
   /* One beat. Each crew member sees only their own view and answers before anything moves, so nobody's answer can
-     depend on another's. On the desktop app the three are asked at once (its engine answers several requests side by
-     side); a model in the browser takes one request at a time, so there they are asked in turn. */
+     depend on another's. On the desktop app the three requests are sent together and the app answers them in turn; a
+     model in the browser is asked one at a time. A beat is a reflex, not a plan, so each is asked to answer straight
+     away (reasoning_effort "none"): about a second each on a Studio model, where thinking first cost 4 to 13. */
   const atOnce = info.provider === "local" || info.provider === "desktop";
   async function beat(msg){
     if (busy || st.over) return; busy = true; render();
@@ -325,7 +326,7 @@ if (typeof module !== "undefined") module.exports = Core;
       const one = async i => {
         if (st.crew[i].status !== "in") return null;
         let a = null;
-        if (!noModel) try { a = Core.cleanAct(await ai.json([{role: "system", content: Core.persona(st, i)}, {role: "user", content: Core.view(st, i, msg)}], Core.actSchema(st), {temperature: 0.7, max_tokens: 160}), st); } catch {}
+        if (!noModel) try { a = Core.cleanAct(await ai.json([{role: "system", content: Core.persona(st, i)}, {role: "user", content: Core.view(st, i, msg)}], Core.actSchema(st), {temperature: 0.7, max_tokens: 160, reasoning_effort: "none"}), st); } catch {}
         return a || Core.plainAct(st, i, msg);
       };
       let acts = [];

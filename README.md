@@ -139,6 +139,7 @@ A game needs one call. Include the SDK and ask for words:
 - **The same code runs everywhere.** On your dev server (any `localhost` port) it talks to the desktop app. Uploaded to Igloo, the platform has already provided `igloo` and the SDK steps aside; there the game also gets medals, scores, saves and voices.
 - **Not a web game?** The desktop app speaks the OpenAI chat API at `http://127.0.0.1:7717/v1`, so any OpenAI client works with that base URL and any key. For engines where building JSON is a chore there is `POST /ask` with `{"prompt": "..."}`, which answers `{"text": "..."}`; add a `"schema"` and you also get `"data"`.
 - Requests are answered one at a time, in order, so a game never has to manage the GPU.
+- **Quick answers.** Some models think before every answer, which is most of the wait for a one-line reply. Add `reasoning_effort: "none"` to a call (`igloo.chat(messages, {reasoning_effort: "none"})`) when the answer needs no working out: a line of dialogue, a short note, a reflex. `"low"`, `"medium"` and `"high"` ask for more thought. The app makes the word true for the model that is running, including models with no off switch of their own, and their thinking never reaches the game or counts against the `max_tokens` the game asked for. A model in the browser ignores it.
 
 ## Development
 

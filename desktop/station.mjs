@@ -70,6 +70,11 @@ const MAX_TOKENS = 4096;
    seen thinking, every request gets this much room on top of what the game asked for, and the thinking itself never
    reaches the game. The second figure is for the one retry when even that wasn't enough. */
 const THINK_ROOM = [1024, 3072];
+/* Some models think before every answer and have no switch for it: "off" does nothing and the lowest level still costs
+   a few hundred tokens, several seconds a line. When a request asks for no thinking (reasoning_effort "none") and the
+   model has been seen thinking regardless, the request is ended with a finished one-line thought. The engine continues
+   from there, so the model goes straight to its answer. Measured on Muse Glimmer 30B: a line in about a second, not 4 to 13. */
+const NO_THOUGHT = "This needs no working out. I know what to say, so I will answer now.";
 export function normalize(body, run, room = 0){
   if (!body || typeof body !== "object" || !Array.isArray(body.messages) || !body.messages.length) throw new HttpError(400, "messages must be a non-empty array.");
   // Only the fields a game needs are passed on, with ceilings. Anything else a caller adds (file paths, other models,
@@ -411,14 +416,16 @@ export async function createStation(opts = {}){
     const run = st.running; st.lastUse = Date.now(); st.idled = "";
     const b = normalize(body, run, again ? THINK_ROOM[1] : run.thinks ? THINK_ROOM[0] : 0);
     if (run.kind === "mock") return {run, b, mock: mockText(b, st.mockN++)};
-    let r;
-    try { r = await fetch(run.url + "/chat/completions", {method: "POST", headers: {"content-type": "application/json", ...(run.auth ? {authorization: "Bearer " + run.auth} : {})}, body: JSON.stringify(b), signal}); }
-    catch (e) { if (signal.aborted) throw e; throw new HttpError(502, `Couldn't reach ${run.name}: ${e.message}`); }
-    if (r.status === 400 && b.reasoning_effort !== undefined){   // a model whose template has no such level: ask again without it rather than fail the game's call
-      delete b.reasoning_effort;
-      try { r = await fetch(run.url + "/chat/completions", {method: "POST", headers: {"content-type": "application/json", ...(run.auth ? {authorization: "Bearer " + run.auth} : {})}, body: JSON.stringify(b), signal}); }
+    const post = async () => {
+      try { return await fetch(run.url + "/chat/completions", {method: "POST", headers: {"content-type": "application/json", ...(run.auth ? {authorization: "Bearer " + run.auth} : {})}, body: JSON.stringify(b), signal}); }
       catch (e) { if (signal.aborted) throw e; throw new HttpError(502, `Couldn't reach ${run.name}: ${e.message}`); }
-    }
+    };
+    // "none" asked of a model that thinks anyway: its thought is written for it (see NO_THOUGHT)
+    const quick = b.reasoning_effort === "none" && run.thinks && !b.tools && b.messages.at(-1)?.role !== "assistant";
+    if (quick) b.messages = [...b.messages, {role: "assistant", reasoning_content: NO_THOUGHT, content: ""}];
+    let r = await post();
+    if (!r.ok && quick && r.status < 502){ b.messages = b.messages.slice(0, -1); r = await post(); }   // an engine that can't continue a thought: ask the ordinary way
+    if (r.status === 400 && b.reasoning_effort !== undefined){ delete b.reasoning_effort; r = await post(); }   // a model whose template has no such level: ask again without it rather than fail the game's call
     if (!r.ok) throw new HttpError(r.status === 400 ? 400 : 502, `${run.name} answered ${r.status}: ${(await r.text()).slice(0, 300)}`);
     return {run, b, r};
   }

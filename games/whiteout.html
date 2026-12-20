@@ -423,10 +423,14 @@ if (typeof module !== "undefined") module.exports = Core;
   async function speak(s, userLine, stance){
     const sys = Core.sheet(st, s, Core.STANCE[stance]), hist = st.talks[s].slice(-16), p = log("them", ""), who = el("b", "", name(s) + ": "), body = el("span"); p.append(who, body);
     let text = "", said = null;
+    /* An ordinary answer needs no working out, and neither does the note-taking: both are asked for straight away
+       (reasoning_effort "none"). A suspect whose story has just been broken has to change it correctly, so there the
+       model is left to think. */
+    const quick = stance === "confess" || stance === "shift" ? {} : {reasoning_effort: "none"};
     if (!noModel) try {
-      for await (const piece of ai.stream([{role: "system", content: sys}, ...hist, {role: "user", content: userLine}], {temperature: 0.8, max_tokens: 260})){ text += piece; body.textContent = text; $("#log").scrollTop = 1e9; }
+      for await (const piece of ai.stream([{role: "system", content: sys}, ...hist, {role: "user", content: userLine}], {temperature: 0.8, max_tokens: 260, ...quick})){ text += piece; body.textContent = text; $("#log").scrollTop = 1e9; }
       text = text.trim();
-      if (text){ const r = await ai.json([{role: "system", content: "You take notes for a detective. From the statement, list each hour for which the speaker says where THEY THEMSELVES were. Only what is actually stated. Return JSON."}, {role: "user", content: `${name(s)} said: "${text.slice(0, 1500)}"`}], Core.SCHEMA_SAID(st), {temperature: 0, max_tokens: 200}); said = r?.said; }
+      if (text){ const r = await ai.json([{role: "system", content: "You take notes for a detective. From the statement, list each hour for which the speaker says where THEY THEMSELVES were. Only what is actually stated. Return JSON."}, {role: "user", content: `${name(s)} said: "${text.slice(0, 1500)}"`}], Core.SCHEMA_SAID(st), {temperature: 0, max_tokens: 200, reasoning_effort: "none"}); said = r?.said; }
     } catch (e) { text = ""; }
     if (!text || !Core.keptTo(st, s, said, stance)){ const f = Core.plain(st, s, userLine, stance); text = f.text; said = f.said; body.textContent = text; }
     st.talks[s].push({role: "user", content: userLine}, {role: "assistant", content: text}); if (st.talks[s].length > 40) st.talks[s].splice(0, 2);

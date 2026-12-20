@@ -319,6 +319,9 @@ if (typeof module !== "undefined") module.exports = Core;
   const log = (cls, text) => { const m = el("p", "msg " + cls, text); $("#log").append(m); $("#log").scrollTop = 1e9; return m; };
   const facts = list => { const d = el("div", "facts"); list.forEach(x => d.append(el("div", "", x))); $("#log").append(d); $("#log").scrollTop = 1e9; };
   const save = () => { try { ai?.save?.("season", st); } catch {} };
+  /* Most of what this game asks is a voice or a tidy note, which a model can give straight away. Reading the Keeper's
+     order into a plan is the one judgement in a week, so that call, like the opening and the ending, is left to think. */
+  const QUICK = {reasoning_effort: "none"};
   const json = async (sys, user, schema, opts) => ai.json([{role: "system", content: sys}, {role: "user", content: user}], schema, opts);
   async function tell(node, messages, opts){ let text = ""; for await (const piece of ai.stream(messages, opts)){ text += piece; node.textContent = text; $("#log").scrollTop = 1e9; } return text.trim(); }
 
@@ -341,7 +344,7 @@ if (typeof module !== "undefined") module.exports = Core;
     log("head", `Week ${st.week} of ${Core.WEEKS} · ${Core.eventOf(st).title}`);
     if (!st.dawn){
       let d = null;
-      if (!noModel) try { const r = await json(Core.SYS_TELLER, Core.dawnPrompt(st), Core.DAWN_SCHEMA, {temperature: 0.8, max_tokens: 420}); if (r && Core.txt(r.report, 10) && Array.isArray(r.positions) && r.positions.length === 4) d = {report: Core.txt(r.report, 500), positions: r.positions.map((p, i) => Core.spoken(p, st.dress.council[i].name))}; } catch {}
+      if (!noModel) try { const r = await json(Core.SYS_TELLER, Core.dawnPrompt(st), Core.DAWN_SCHEMA, {temperature: 0.8, max_tokens: 420, ...QUICK}); if (r && Core.txt(r.report, 10) && Array.isArray(r.positions) && r.positions.length === 4) d = {report: Core.txt(r.report, 500), positions: r.positions.map((p, i) => Core.spoken(p, st.dress.council[i].name))}; } catch {}
       st.dawn = d || Core.plainDawn(st);
     }
     log("big", st.dawn.report);
@@ -382,8 +385,8 @@ if (typeof module !== "undefined") module.exports = Core;
     const p = log("them", ""), body = el("span"); p.append(el("b", "", c.name + ": "), body);
     let reply = "", note = null;
     if (!noModel) try {
-      reply = await tell(body, [{role: "system", content: Core.page(st, i)}, ...st.talks[i].slice(-12), {role: "user", content: text}], {temperature: 0.8, max_tokens: 240});
-      note = await json("You are a careful clerk. Answer with JSON only.", Core.clerkPrompt(st, i, text, reply), Core.CLERK_SCHEMA, {temperature: 0, max_tokens: 120});
+      reply = await tell(body, [{role: "system", content: Core.page(st, i)}, ...st.talks[i].slice(-12), {role: "user", content: text}], {temperature: 0.8, max_tokens: 240, ...QUICK});
+      note = await json("You are a careful clerk. Answer with JSON only.", Core.clerkPrompt(st, i, text, reply), Core.CLERK_SCHEMA, {temperature: 0, max_tokens: 120, ...QUICK});
     } catch {}
     if (!reply){ reply = `You know what ${Core.FACTIONS[i].name.replace("the ", "the ")} need: ${Core.FACTIONS[i].wants}. Give the order and we'll see.`; body.textContent = reply; }
     st.talks[i].push({role: "user", content: text}, {role: "assistant", content: reply}); if (st.talks[i].length > 24) st.talks[i].splice(0, 2);
@@ -402,7 +405,7 @@ if (typeof module !== "undefined") module.exports = Core;
     const {text, plan} = draft; draft = null; talking = null; $("#q").value = "";
     const week = st.week, f = Core.runWeek(st, plan); st._last = plan;
     facts(f);
-    if (!noModel) try { const p = log("big", ""); await tell(p, [{role: "system", content: Core.SYS_TELLER}, {role: "user", content: Core.weekPrompt(st, f, text)}], {temperature: 0.8, max_tokens: 380}); } catch {}
+    if (!noModel) try { const p = log("big", ""); await tell(p, [{role: "system", content: Core.SYS_TELLER}, {role: "user", content: Core.weekPrompt(st, f, text)}], {temperature: 0.8, max_tokens: 380, ...QUICK}); } catch {}
     if (st.over){ busy = false; return showEnd(false); }
     busy = false; await dawn(); busy = true;
   });

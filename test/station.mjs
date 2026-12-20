@@ -196,7 +196,7 @@ test("run: starts llama-server, waits for it, and proxies chat", async () => {
   assert.equal((await call("/igloo/models")).json.models.find(m => m.key === "tiny").ctx, 8192);
   const r = await call("/v1/chat/completions", {method: "POST", body: {model: "whatever", messages: [{role: "user", content: "hi"}], extra_body: {enable_thinking: false}}});
   assert.equal(r.json.choices[0].message.content, "Spoken by the fake llama server.");
-  assert.deepEqual(r.json.echo, {effortAsked: null, model: "tiny", kwargs: {enable_thinking: false}, format: null, extra_body: false, keys: ["chat_template_kwargs", "max_tokens", "messages", "model", "stream"], max_tokens: 4096, cors: "localhost", effort: "low", keyed: true, keyOnArgv: false});
+  assert.deepEqual(r.json.echo, {begun: false, effortAsked: null, model: "tiny", kwargs: {enable_thinking: false}, format: null, extra_body: false, keys: ["chat_template_kwargs", "max_tokens", "messages", "model", "stream"], max_tokens: 4096, cors: "localhost", effort: "low", keyed: true, keyOnArgv: false});
   // a game can't pass the engine anything but a chat: no extra switches, no runaway lengths, no pile of parallel answers
   const greedy = await call("/v1/chat/completions", {method: "POST", body: {messages: [{role: "user", content: "hi"}], max_tokens: 9e9, n: 64, slot_id: 3, cache_prompt: false, lora: [{id: 0, scale: 1}], id_slot: 1, response_fields: ["__proto__"], chat_template_kwargs: {x: 1}, stream_options: {x: 1}, temperature: 0.5}});
   assert.deepEqual(greedy.json.echo.keys, ["chat_template_kwargs", "max_tokens", "messages", "model", "stream", "temperature"]); assert.deepEqual(greedy.json.echo.kwargs, {enable_thinking: false}, "the station's own switch, not the caller's"); assert.equal(greedy.json.echo.max_tokens, 4096);
@@ -240,7 +240,16 @@ test("a model with no off switch for its thinking: room for it, one retry, and n
   const strict = await ask("[strict] hi", {reasoning_effort: "low"}); assert.equal(strict.status, 200, "a model that refuses the level is asked again without it"); assert.equal(strict.json.echo.effortAsked, null);
   assert.equal(normalize({messages: [{role: "user", content: "x"}], reasoning_effort: "low"}, {kind: "llama", model: "m"}).reasoning_effort, undefined, "a model that doesn't reason isn't sent it");
   assert.equal(normalize({messages: [{role: "user", content: "x"}], reasoning_effort: "low"}, {kind: "server", model: "m", think: true}).reasoning_effort, undefined, "nor is someone else's server");
+  // "none" asked of a model that thinks anyway: its thought is written for it, so the answer comes without the wait
+  assert.equal(station.state.running.thinks, true);
+  const q = await ask("[think:200] hi", {reasoning_effort: "none"}); assert.equal(q.json.echo.begun, true); assert.equal(q.json.choices[0].message.content, "Spoken by the fake llama server."); assert.equal(q.json.usage.completion_tokens, 6, "no thinking was paid for");
+  assert.equal((await ask("[think:200] hi", {reasoning_effort: "low"})).json.echo.begun, false, "only when none is asked for");
+  assert.equal((await call("/v1/chat/completions", {method: "POST", body: {reasoning_effort: "none", messages: [{role: "user", content: "hi"}, {role: "assistant", content: "Once"}]}})).json.echo.begun, false, "an answer the game began itself is left alone");
+  const qs = (await sse(await call("/v1/chat/completions", {raw: true, method: "POST", body: {stream: true, reasoning_effort: "none", max_tokens: 60, messages: [{role: "user", content: "[think:200] hi"}]}}))).slice(0, -1).map(l => JSON.parse(l));
+  assert.equal(qs.map(x => x.choices[0]?.delta?.content || "").join(""), "Spoken by the fake llama server."); assert.equal(qs.find(x => x.usage).echo.begun, true);
+  const nc = await ask("[nocontinue] [think:20] hi", {reasoning_effort: "none"}); assert.equal(nc.status, 200, "an engine that can't continue a thought is asked the ordinary way"); assert.equal(nc.json.echo.begun, false); assert.equal(nc.json.choices[0].message.content, "Spoken by the fake llama server.");
   station.state.running.thinks = false; delete station.cfg.thinks.tiny;   // the tests after this one use the same model as an ordinary one
+  assert.equal((await ask("hi", {reasoning_effort: "none"})).json.echo.begun, false, "a model that stops thinking when told to needs none of this");
 });
 test("chat: one generation at a time, in order", async () => {
   const t0 = Date.now(), order = [];
