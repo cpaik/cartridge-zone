@@ -79,7 +79,7 @@
 </main>
 <div id="veil"><div class="card"><h1>WHITEOUT</h1><p>Somewhere cut off by weather, something terrible has happened in one room, in one hour. Five people were there. One did it, one is lying for a different reason, and you have until the weather lifts.</p>
   <p class="small">Every case is new: the place, the people and what they hide are written on this computer by the model you are running, and they will not be seen again.</p>
-  <div class="steps" id="steps"></div><div class="row"><button class="pri" id="begin">Open a new case</button><button id="resume" hidden>Continue the last one</button></div></div></div>
+  <div class="steps" id="steps"></div><div class="row"><button class="pri" id="begin" disabled>Open a new case</button><button id="resume" hidden>Continue the last one</button></div></div></div>
 
 <script id="core">
 /* Everything that decides anything. No page, no model: this part runs in tests as plain JavaScript. */
@@ -482,7 +482,7 @@ if (typeof module !== "undefined") module.exports = Core;
 
   $("#ask").onsubmit = e => { e.preventDefault(); ask($("#q").value); };
   $("#doConfront").onclick = doConfront; $("#noConfront").onclick = () => { pick = null; render(); };
-  $("#accuse").onclick = accuse; $("#begin").onclick = () => begin();
+  $("#accuse").onclick = accuse; $("#begin").onclick = () => begin(); $("#begin").disabled = false;   // off in the markup until this line: a press before the game has found its model did nothing
   $("#newCase").onclick = () => { if (!busy) $("#veil").hidden = false; };
   try { const old = await ai?.load?.("case"); if (old && old.v === 1 && !old.over){ $("#resume").hidden = false; $("#resume").onclick = () => begin(old); } } catch {}
   if (noModel) $("#steps").textContent = ai ? "Preview: no model is running, so the suspects speak in plain statements." : "Igloo isn't running, so the suspects speak in plain statements.";

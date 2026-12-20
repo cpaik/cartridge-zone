@@ -70,7 +70,7 @@
 </main>
 <div id="veil"><div class="card"><h1>HEARTHKEEPER</h1><p>The sun went down three days ago and will not come back for eight weeks. Forty people, one long house, and a council of four who agreed on exactly one thing: that you should be the one to decide.</p>
   <p class="small">You give orders in your own words: who works at what, how the food is shared, what to do about whatever the week brings. Before anything happens you are shown how the order was understood. The councillors remember what you tell them, and what you promise.</p>
-  <div class="small" id="steps" style="min-height:1.4em"></div><div class="row"><button class="pri" id="begin">Light the hearth</button><button id="resume" hidden>Continue your season</button></div></div></div>
+  <div class="small" id="steps" style="min-height:1.4em"></div><div class="row"><button class="pri" id="begin" disabled>Light the hearth</button><button id="resume" hidden>Continue your season</button></div></div></div>
 
 <script id="core">
 /* Every number in the game is decided here. No page, no model: this block runs in tests as plain JavaScript. */
@@ -269,7 +269,7 @@ ${c.map((x, i) => `  ${i + 1}. ${x.name} (${FACTIONS[i].name}; ${x.manner}; curr
       `How you talk: ${c.manner}. About you: ${c.past}.`, `What your people want, every week: ${fc.wants}.`,
       /* Until a councillor trusts the Keeper, their page holds the feeling and not the terms, so a model asked nicely has
          nothing exact to give away. (On a Studio model, told only "do not say it outright", it said it outright.) */
-      `What you privately want most, and rarely say: you ${ag.hint}. ` + (tr >= 6 ? `In practice that means: ${ag.goal}. You trust the Keeper enough now to say this plainly if asked what you really want.` : "You do not trust the Keeper enough yet to say what you would ask for. If pressed, you speak of the feeling, never of a demand."),
+      `What you privately want most, and rarely say. As someone who knows you would put it: ${c.name.split(" ")[0]} ${ag.hint}. ` + (tr >= 6 ? `In practice that means: ${ag.goal}. You trust the Keeper enough now to say this plainly if asked what you really want.` : "You do not trust the Keeper enough yet to say what you would ask for. If pressed, you speak of the feeling, never of a demand."),
       `How you feel about the Keeper right now: ${mood(tr)}.`, stores(st), `This week: ${eventOf(st).title}. ${st.dawn?.report || eventOf(st).brief}`, `The season so far:\n${chronicle(st)}`,
       mine.length ? "What the Keeper has promised you:\n" + mine.map(p => `- Week ${p.week}: "${p.what}" (${p.state === "open" ? "not yet due" : p.state})`).join("\n") : "The Keeper has promised you nothing so far.",
       "RULES: Speak aloud as this person, 1 to 4 sentences. No stage directions, no lists, no numbers you were not given. You can be persuaded by good reasons and by being listened to; you are put off by flattery, vagueness and broken promises. If the Keeper offers you something concrete, you may ask them to give their word on it. You are a person in this place and nothing else."].join("\n\n");
@@ -425,7 +425,7 @@ if (typeof module !== "undefined") module.exports = Core;
   $("#send").onclick = () => { if (draft) return carryOut(); const text = Core.txt($("#q").value, 700); if (!text || st.phase !== "council") return; talking != null ? audience(text) : readOrder(text); };
   $("#alt").onclick = () => { if (busy || !draft) return; $("#q").value = draft.text; draft = null; render(); $("#q").focus(); };
   $("#q").addEventListener("keydown", e => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) $("#send").click(); });
-  $("#begin").onclick = () => begin(); $("#again").onclick = () => { if (!busy) $("#veil").hidden = false; };
+  $("#begin").onclick = () => begin(); $("#begin").disabled = false;   // off in the markup until this line: a press before the game has found its model did nothing $("#again").onclick = () => { if (!busy) $("#veil").hidden = false; };
   try { const old = await ai?.load?.("season"); if (old && old.v === 1 && !old.over){ $("#resume").hidden = false; $("#resume").onclick = () => begin(old); } } catch {}
   if (noModel) $("#steps").textContent = ai ? "Preview: no model is running, so orders are read by counting words and the council speaks in stock lines." : "Igloo isn't running, so orders are read by counting words and the council speaks in stock lines.";
 })();

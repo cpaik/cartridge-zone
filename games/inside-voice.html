@@ -71,7 +71,7 @@
 </main>
 <div id="veil"><div class="card"><h1>INSIDE VOICE</h1><p>You planned it. You are not going in. Three specialists are at the loading dock with earpieces, and you are in a van across the street with the blueprint and a radio.</p>
   <p class="small">Tell them what to do in plain words. They are not puppets: each one is run by the model, sees only their own surroundings, and has a temperament you'll have to learn. Get the prize out of the vault and at least one of them back to the van.</p>
-  <div class="small" id="steps" style="min-height:1.4em"></div><div class="row"><button class="pri" id="begin">Start the job</button><button id="resume" hidden>Back to the job in progress</button></div></div></div>
+  <div class="small" id="steps" style="min-height:1.4em"></div><div class="row"><button class="pri" id="begin" disabled>Start the job</button><button id="resume" hidden>Back to the job in progress</button></div></div></div>
 
 <script id="core">
 /* The building and everything that happens in it. No page, no model: this block runs in tests as plain JavaScript. */
@@ -351,7 +351,7 @@ if (typeof module !== "undefined") module.exports = Core;
   }
   $("#bar").onsubmit = e => { e.preventDefault(); const v = $("#q").value.trim(); if (v) beat(v); };
   $("#hold").onclick = () => beat("");
-  $("#begin").onclick = () => begin(); $("#again").onclick = () => { if (!busy) $("#veil").hidden = false; };
+  $("#begin").onclick = () => begin(); $("#begin").disabled = false;   // off in the markup until this line: a press before the game has found its model did nothing $("#again").onclick = () => { if (!busy) $("#veil").hidden = false; };
   try { const old = await ai?.load?.("job"); if (old && old.v === 1 && !old.over){ $("#resume").hidden = false; $("#resume").onclick = () => begin(old); } } catch {}
   if (noModel) $("#steps").textContent = ai ? "Preview: no model is running, so the crew follow your words literally and say nothing." : "Igloo isn't running, so the crew follow your words literally and say nothing.";
 })();
