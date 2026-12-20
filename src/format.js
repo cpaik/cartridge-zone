@@ -1,10 +1,13 @@
 /*FORMAT-START*/
 /* Cart format v3: shared by the site and the community-shelf GitHub Action. Pure: no DOM. */
 const RUNTIME_IDS = ["pocket", "desk", "tower"];
+const GAME_RUNTIMES = [...RUNTIME_IDS, "studio"];   // uploaded games can also ask for a Studio model, which only the desktop app runs
 const okHex = s => /^#[0-9a-f]{6}$/i.test(s || "") ? s : null;
 const clampF = (v, a, b) => Math.max(a, Math.min(b, v));
 const uid = () => Math.random().toString(36).slice(2, 7);
 const GENRE_NAMES = {dating:"Dating sim", mystery:"Mystery", tabletop:"Tabletop", roleplay:"Roleplay"};
+/* Kokoro's English voices: a/b = American/British, f/m = woman/man. A cart may name one for its character. */
+const VOICE_IDS = "af_heart af_alloy af_aoede af_bella af_jessica af_kore af_nicole af_nova af_river af_sarah af_sky am_adam am_echo am_eric am_fenrir am_liam am_michael am_onyx am_puck am_santa bf_alice bf_emma bf_isabella bf_lily bm_daniel bm_fable bm_george bm_lewis".split(" ");
 const MOTIFS = ["train","fang","bridge","bazaar","cafe","castle","forest","disk"];
 const BANDS = [["delighted","Big win"],["pleased","Small win"],["neutral","Nothing much"],["annoyed","Small loss"],["offended","Big loss"]];
 const clone = o => JSON.parse(JSON.stringify(o));
@@ -25,7 +28,9 @@ function sanitizeV3(o){
   if (!o || typeof o !== "object") throw new Error("That isn't a cartridge.");
   if (!(o.v >= 3)) o = upgradeOld(o);
   if (!o.title || !(o.persona || o.character)) throw new Error("A cartridge needs at least a title and a character.");
-  const s = (v, n = 2000) => String(v ?? "").slice(0, n);
+  // A cart is text and numbers. Angle brackets are swapped for look-alikes on the way in, so no field can ever carry markup
+  // into the page, whatever a later template forgets to escape.
+  const s = (v, n = 2000) => String(v ?? "").replace(/</g, "\u2039").replace(/>/g, "\u203a").slice(0, n);
   const num = (v, a, b, d) => v === "" || v == null || !Number.isFinite(+v) ? d : clampF(Math.round(+v * 100) / 100, a, b);
   const arr = (v, max) => Array.isArray(v) ? v.slice(0, max) : [];
   const strs = (v, max, n) => arr(v, max).map(x => s(x, n).trim()).filter(Boolean);
@@ -35,7 +40,7 @@ function sanitizeV3(o){
     look:{motif:MOTIFS.includes(o.look?.motif) ? o.look.motif : "disk", colors:[0, 1, 2].map(i => okHex(o.look?.colors?.[i]) || ["#24314f", "#ff4f9a", "#ffd166"][i])},
     character:s(o.character || "Stranger", 40), blurb:s(o.blurb, 160), persona:s(o.persona, 1500), voice:strs(o.voice, 6, 200), scene:s(o.scene, 400), opening:s(o.opening, 400),
     turns:num(o.turns, 3, 30, 10), style:{length:o.style?.length === "medium" ? "medium" : "short", creativity:num(o.style?.creativity, 0.3, 1.2, 0.8)},
-    sugg:strs(o.sugg, 16, 160)};
+    sugg:strs(o.sugg, 16, 160), speech:{voice:VOICE_IDS.includes(o.speech?.voice) ? o.speech.voice : "", speed:num(o.speech?.speed, 0.7, 1.3, 1)}};
   const MT = ["finish","win","lose","ending","fast","rule","flag","meter","nat20","price","trade","story","nohints"], seen = new Set();
   out.medals = arr(o.medals, 12).map((m, i) => { let id = /^[a-z0-9-]{1,24}$/.test(m?.id || "") ? m.id : "m" + (i + 1); while (seen.has(id)) id += "x"; seen.add(id); const w = m?.when || {};
     return {id, name:s(m?.name || "Medal", 40), desc:s(m?.desc, 120), points:[5, 10, 25, 50, 100].includes(+m?.points) ? +m.points : 10, secret:!!m?.secret,

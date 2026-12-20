@@ -69,6 +69,8 @@ async function luckyCard(question){
   });
   return JSON.parse((await res.json()).choices[0].message.content);
 }
+// The platform's extras, when the game runs inside it. (Older builds of the platform call it `cartridge`.)
+const extras = window.igloo || window.cartridge;
 document.getElementById("f").onsubmit = async e => {
   e.preventDefault();
   const q = document.getElementById("q").value.trim() || "What does my future hold?";
@@ -76,16 +78,18 @@ document.getElementById("f").onsubmit = async e => {
   go.disabled = true; card.classList.remove("on"); out.textContent = ""; document.getElementById("status").textContent = "Zoltar is consulting the fog…";
   try {
     await streamFortune(q, t => out.textContent += t);
+    // If the player has the voice chip on, Zoltar says it out loud (optional; ignored elsewhere).
+    if (extras && extras.speak) extras.speak(out.textContent, {voice: "bm_george", speed: 0.9});
     const c = await luckyCard(q);
     card.textContent = `Lucky number ${c.lucky_number} · Lucky color ${c.lucky_color} · Avoid: ${c.avoid}`; card.classList.add("on");
-    // 3. Platform extras: medals, a scoreboard and a save slot (optional; they do nothing outside Cartridge Zone)
-    if (window.cartridge){
-      const count = ((await cartridge.load("fortunes")) || 0) + 1;
-      await cartridge.save("fortunes", count);
-      await cartridge.postScore(count, "fortunes");
-      await cartridge.unlockMedal("seeker", {name: "Seeker", desc: "Ask Zoltar a question.", points: 5});
-      if (count >= 5) await cartridge.unlockMedal("regular", {name: "Regular", desc: "Hear five fortunes.", points: 10});
-      if (/love/i.test(q)) await cartridge.unlockMedal("romantic", {name: "Hopeless Romantic", desc: "Ask Zoltar about love.", points: 5});
+    // 3. Platform extras: medals, a scoreboard and a save slot (optional; they do nothing outside Igloo)
+    if (extras){
+      const count = ((await extras.load("fortunes")) || 0) + 1;
+      await extras.save("fortunes", count);
+      await extras.postScore(count, "fortunes");
+      await extras.unlockMedal("seeker", {name: "Seeker", desc: "Ask Zoltar a question.", points: 5});
+      if (count >= 5) await extras.unlockMedal("regular", {name: "Regular", desc: "Hear five fortunes.", points: 10});
+      if (/love/i.test(q)) await extras.unlockMedal("romantic", {name: "Hopeless Romantic", desc: "Ask Zoltar about love.", points: 5});
       document.getElementById("status").textContent = `Fortunes told to you: ${count}. Runs on the model in your own browser.`;
     } else document.getElementById("status").textContent = "Runs on the model in your own browser. Nothing leaves this machine.";
   } catch (err) { out.textContent = "The machine sputters. (" + err.message + ")"; }

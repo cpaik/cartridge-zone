@@ -1,0 +1,49 @@
+{
+  "name": "igloo-desktop",
+  "productName": "Igloo",
+  "version": "0.3.0",
+  "private": true,
+  "description": "Igloo for your desktop: downloads and runs AI models on this computer, and shares them with your browser and phone.",
+  "author": "Igloo",
+  "homepage": "https://cpaik.github.io/cartridge-zone/",
+  "license": "MIT",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "node scripts/fetch-engine.mjs --if-missing && node scripts/fetch-engine.mjs --tunnel --if-missing && electron .",
+    "demo": "electron . --mock",
+    "demo:first-run": "electron . --mock --fresh",
+    "station": "node station.mjs",
+    "test": "node ../test/station.mjs",
+    "engine": "node scripts/fetch-engine.mjs && node scripts/fetch-engine.mjs --tunnel",
+    "site": "node scripts/prepare-site.mjs",
+    "pack": "npm run site && npm run engine && electron-builder --dir",
+    "dist": "npm run site && npm run engine && electron-builder --publish never",
+    "release": "npm run site && npm run engine && electron-builder --publish always"
+  },
+  "dependencies": {
+    "electron-updater": "^6.6.2"
+  },
+  "devDependencies": {
+    "electron": "^45.0.0",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "io.github.cpaik.igloo",
+    "productName": "Igloo",
+    "copyright": "Igloo contributors",
+    "directories": {"output": "dist", "buildResources": "build"},
+    "files": ["main.cjs", "station.mjs", "catalog.mjs", "catalog.json", "engine.mjs", "hardware.mjs", "qr.mjs", "tunnel.mjs", "portmap.mjs", "THIRD-PARTY.md", "assets/**", "fonts/**"],
+    "extraResources": [
+      {"from": "stage/site", "to": "site"},
+      {"from": "vendor/engine/${os}-${arch}", "to": "engine"},
+      {"from": "vendor/tunnel/${os}-${arch}", "to": "tunnel"}
+    ],
+    "publish": [{"provider": "github", "owner": "cpaik", "repo": "cartridge-zone"}],
+    "mac": {"target": [{"target": "dmg", "arch": ["arm64"]}, {"target": "zip", "arch": ["arm64"]}], "category": "public.app-category.games", "darkModeSupport": true},
+    "dmg": {"title": "Igloo"},
+    "win": {"target": [{"target": "nsis", "arch": ["x64"]}]},
+    "nsis": {"oneClick": true, "perMachine": false, "runAfterFinish": true, "deleteAppDataOnUninstall": false},
+    "linux": {"target": [{"target": "AppImage", "arch": ["x64"]}], "executableName": "igloo", "category": "Game", "synopsis": "Games voiced by AI that runs on your own computer"},
+    "artifactName": "Igloo-${version}-${os}-${arch}.${ext}"
+  }
+}

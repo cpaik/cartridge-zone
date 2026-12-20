@@ -1,5 +1,5 @@
 const SRC = (() => { const d = document.documentElement.cloneNode(true); d.querySelectorAll("script:not(#app), meta[http-equiv]").forEach(n => n.remove()); return "<!DOCTYPE html>\n" + d.outerHTML; })();
-const LIB = "https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.87/+esm";
+const LIB = "https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.89/+esm";
 const QS = new URLSearchParams(location.search);
 let MOCK = QS.has("mock"), PREVIEW = false;
 const DEV = QS.has("dev");
@@ -10,9 +10,13 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const pick = a => a[Math.floor(Math.random() * a.length)];
 
 /* ---------- storage ---------- */
-let DB = {rate:{}, plays:{}, best:{}, carts:[], tokens:0, rt:"pocket", mute:false, local:{url:"http://localhost:11434/v1", model:"", key:""}};
+let DB = {rate:{}, plays:{}, best:{}, carts:[], tokens:0, rt:"pocket", models:{}, bench:{}, mute:false, local:{url:"http://localhost:11434/v1", model:"", key:""}};
 try { Object.assign(DB, JSON.parse(localStorage.getItem("cz") || "{}")); } catch {}
 DB.local = Object.assign({url:"http://localhost:11434/v1", model:"", key:""}, DB.local || {});
+DB.models = DB.models || {}; DB.bench = DB.bench || {};
+DB.station = Object.assign({base:"", token:"", name:"", seen:0}, DB.station || {});
+/* Runtime ids from before tiers held a choice of models: keep those players on the model they had. */
+{ const old = {qwen15:["pocket", "qwen25-15b"], qwen3:["desk", "qwen25-3b"]}[DB.rt]; if (old){ DB.rt = old[0]; DB.models[old[0]] = DB.models[old[0]] || old[1]; } }
 const save = () => { try { localStorage.setItem("cz", JSON.stringify(DB)); } catch {} };
 
 /* ---------- Web Audio SFX (zero external assets) ---------- */
@@ -45,20 +49,26 @@ const SFX = (() => {
   };
 })();
 
-/* ---------- runtimes ---------- */
-const RT = {
-  pocket:{name:"Pocket", tier:0, model:"Llama 3.2 1B", f16:"Llama-3.2-1B-Instruct-q4f16_1-MLC", f32:"Llama-3.2-1B-Instruct-q4f32_1-MLC", gb:[0.9,1.1], judge:0},
-  qwen15:{name:"Pocket+", tier:1, model:"Qwen 2.5 1.5B", f16:"Qwen2.5-1.5B-Instruct-q4f16_1-MLC", f32:"Qwen2.5-1.5B-Instruct-q4f32_1-MLC", gb:[1.1,1.5], judge:0.5},
-  desk:{name:"Desk", tier:2, model:"Hermes 3 3B (Llama 3.2)", f16:"Hermes-3-Llama-3.2-3B-q4f16_1-MLC", f32:"Hermes-3-Llama-3.2-3B-q4f32_1-MLC", gb:[2.3,3.0], judge:1},
-  qwen3:{name:"Desk (Qwen)", tier:2, model:"Qwen 2.5 3B", f16:"Qwen2.5-3B-Instruct-q4f16_1-MLC", f32:"Qwen2.5-3B-Instruct-q4f32_1-MLC", gb:[2.1,2.9], judge:1},
-  tower:{name:"Tower", tier:3, model:"Llama 3.1 8B", f16:"Llama-3.1-8B-Instruct-q4f16_1-MLC", f32:"Llama-3.1-8B-Instruct-q4f32_1-MLC", gb:[5.0,6.1], judge:1.5},
-  local:{name:"Local server", tier:3, model:"Ollama / LM Studio", local:true, gb:[0,0], judge:1.5}
-};
-let ORDER = ["pocket","qwen15","desk","qwen3","tower","local"];
-const S = {gpu:null, f16:true, engine:null, lib:null, appConfig:null, loaded:null, loading:false, cached:{}, busy:false, checked:false, localModel:""};
-const modelId = k => RT[k]?.local ? (S.localModel || DB.local.model || "local") : (S.f16 ? RT[k].f16 : RT[k].f32);
-const gbOf = k => RT[k]?.local ? 0 : RT[k].gb[S.f16 ? 0 : 1];
-const canUseRt = k => RT[k]?.local ? true : !!S.gpu;
+/* ---------- runtimes ----------
+   A tier (pocket, desk, tower) is what carts ask for; the model filling that tier is the player's choice (src/models.js).
+   "local" is the other thing the runtime selector can hold: the player's own OpenAI-compatible server (Ollama, LM Studio,
+   or the Igloo desktop app). Whatever runs there counts as Tower. */
+const ORDER = [...TIER_ORDER, "local"];
+const S = {gpu:null, f16:true, engine:null, lib:null, appConfig:null, loaded:null, loadedModel:null, loading:false, cachedM:{}, busy:false, checked:false, lastTps:0, localModel:""};
+const isLocalRt = k => k === "local";
+/* The desktop app (desktop/station.mjs), when this page is served by it or has been paired with it. It takes over the "local" runtime. */
+const ST = {on:false, base:"", level:"none", name:"", status:null, models:[], tiers:{}, order:[], pair:null, devices:[], library:[], note:"", poll:0, app:null, info:null, sig:"", open:new Set(), down:false};
+const localCfg = () => ST.on ? {url:ST.base + "/v1", key:DB.station.token || "", model:ST.status?.running?.key || "", station:true} : DB.local;
+const LOCAL_MODEL = {key:"local", tier:"local", gb:[0, 0], get by(){ return ST.on ? ST.name || "your computer" : "your own server"; }, get name(){ return ST.on ? ST.status?.running?.name || "Desktop app" : S.localModel || DB.local.model || "Ollama / LM Studio"; }};
+const modelFor = k => isLocalRt(k) ? LOCAL_MODEL : chooseModel(k, {f16:S.f16, picked:DB.models, cached:S.cachedM});
+const RT = Object.fromEntries(ORDER.map(k => [k, {local:isLocalRt(k), get name(){ return isLocalRt(k) ? (ST.on ? "Desktop app" : "Local server") : TIERS[k].name; }, get model(){ return modelFor(k).name; },
+  get judge(){ return isLocalRt(k) ? TIERS.tower.judge : modelFor(k).judge ?? TIERS[k].judge; }, get tier(){ return isLocalRt(k) ? TIER_ORDER.length - 1 : TIER_ORDER.indexOf(k); }}]));
+const modelId = k => isLocalRt(k) ? LOCAL_MODEL.name : buildOf(modelFor(k), S.f16);
+const gbOf = k => isLocalRt(k) ? 0 : modelGb(modelFor(k), S.f16);
+const isCached = k => !isLocalRt(k) && !!S.cachedM[modelFor(k).key];
+const isRunning = k => S.loaded === k && (isLocalRt(k) || S.loadedModel === modelFor(k).key);
+const liveModel = () => S.loaded === "local" ? LOCAL_MODEL : modelByKey(S.loadedModel);
+const canUseRt = k => isLocalRt(k) ? true : !!S.gpu;
 
 const runtimeCart = v3 => ({...compileCart(v3), src:v3, motif:v3.look?.motif, colors:v3.look?.colors});
 const BUILTIN = BUILTIN_V3.map(runtimeCart);
@@ -74,7 +84,7 @@ const hex = s => /^#[0-9a-f]{6}$/i.test(s||"") ? s : null;
 const MOTIF = {
   train:(b,k,c,g)=>`${[...Array(26)].map((_,i)=>`<circle cx="${(i*67)%320}" cy="${(i*37)%90}" r="${i%3?0.8:1.5}" fill="#fff" opacity=".7"/>`).join("")}<circle cx="252" cy="42" r="20" fill="${k}"/><circle cx="244" cy="38" r="20" fill="url(#${g})"/><path d="M0 150h320" stroke="#000" stroke-width="5"/><path d="M0 158h320" stroke="#0007" stroke-width="3"/><rect x="30" y="98" width="260" height="48" rx="8" fill="#0d1126"/><rect x="30" y="98" width="260" height="6" rx="3" fill="${b}"/>${[0,1,2,3,4,5].map(i=>`<rect x="${44+i*40}" y="112" width="28" height="18" rx="3" fill="${k}" opacity="${i==2?1:.55}"/>`).join("")}<path d="M0 166c60-8 120 6 180-2s100-4 140 0V180H0z" fill="#e8ecf7" opacity=".85"/>`,
   fang:(b,k,c,g)=>`<circle cx="230" cy="58" r="34" fill="${k}" opacity=".9"/><circle cx="244" cy="50" r="30" fill="url(#${g})"/><path d="M120 60h56c0 30-12 46-28 46s-28-16-28-46z" fill="${b}"/><path d="M120 60h56c-1 8-3 14-5 18h-46c-2-4-4-10-5-18z" fill="#fff3"/><rect x="146" y="105" width="4" height="34" fill="${k}"/><rect x="128" y="138" width="40" height="5" rx="2" fill="${k}"/><path d="M40 40l14 8 8-10 8 10 14-8-6 14H46z" fill="#000a"/><path d="M262 120l10 6 6-8 6 8 10-6-4 10h-24z" fill="#000a"/><rect y="150" width="320" height="30" fill="#0008"/>`,
-  bridge:(b,k)=>`<path d="M0 70l70 10 10 100H0z" fill="#0c1a10"/><path d="M320 64l-74 14-8 102h82z" fill="#0c1a10"/><path d="M70 82q90 52 176-4" stroke="${k}" stroke-width="3" fill="none"/><path d="M70 92q90 52 176-4" stroke="#6b4a24" stroke-width="7" fill="none" stroke-dasharray="5 4"/><ellipse cx="160" cy="160" rx="120" ry="12" fill="#ffffff22"/><g transform="translate(250 22)"><path d="M28 0l26 15v30L28 60 2 45V15z" fill="${b}"/><path d="M28 0l26 15L28 30 2 15z" fill="#fff4"/><text x="28" y="40" text-anchor="middle" font-family="Bungee" font-size="16" fill="#142000">20</text></g><circle cx="150" cy="100" r="7" fill="#2e4b1c"/><path d="M144 92l-6-6M156 92l6-6" stroke="#2e4b1c" stroke-width="3"/>`,
+  bridge:(b,k)=>`<path d="M0 70l70 10 10 100H0z" fill="#0c1a10"/><path d="M320 64l-74 14-8 102h82z" fill="#0c1a10"/><path d="M70 82q90 52 176-4" stroke="${k}" stroke-width="3" fill="none"/><path d="M70 92q90 52 176-4" stroke="#6b4a24" stroke-width="7" fill="none" stroke-dasharray="5 4"/><ellipse cx="160" cy="160" rx="120" ry="12" fill="#ffffff22"/><g transform="translate(250 22)"><path d="M28 0l26 15v30L28 60 2 45V15z" fill="${b}"/><path d="M28 0l26 15L28 30 2 15z" fill="#fff4"/><text x="28" y="40" text-anchor="middle" font-family="Bungee" font-size="16" fill="#0d1400">20</text></g><circle cx="150" cy="100" r="7" fill="#2e4b1c"/><path d="M144 92l-6-6M156 92l6-6" stroke="#2e4b1c" stroke-width="3"/>`,
   bazaar:(b,k)=>`${[0,1,2,3,4,5,6,7].map(i=>`<path d="M${i*40} 0h40l-20 70z" fill="${i%2?b:k}" opacity=".9"/>`).join("")}<rect y="66" width="320" height="8" fill="#0006"/><rect x="118" y="104" width="84" height="50" rx="4" fill="#5a2e12"/><rect x="118" y="104" width="84" height="12" rx="4" fill="${k}"/><circle cx="160" cy="132" r="10" fill="${b}"/><circle cx="60" cy="140" r="16" fill="${k}"/><circle cx="60" cy="140" r="11" fill="none" stroke="#3b1d0e" stroke-width="2"/><circle cx="262" cy="132" r="12" fill="${k}" opacity=".8"/>`,
   cafe:(b,k)=>`<rect y="128" width="320" height="52" fill="#0006"/><path d="M118 70h76l-8 70h-60z" fill="${b}"/><path d="M194 84c26 0 26 34 0 34" stroke="${b}" stroke-width="8" fill="none"/><ellipse cx="156" cy="70" rx="38" ry="8" fill="${k}"/><path d="M140 52c-6-10 6-14 0-24M158 50c-6-10 6-14 0-24M176 52c-6-10 6-14 0-24" stroke="#fff8" stroke-width="3" fill="none"/><ellipse cx="156" cy="142" rx="64" ry="8" fill="${k}" opacity=".5"/>`,
   castle:(b,k)=>`<circle cx="250" cy="44" r="18" fill="${k}" opacity=".85"/><path d="M70 180V90h20V74h16v16h24V74h16v16h24V74h16v16h20v90z" fill="${b}"/><path d="M40 180v-60h24v-14h14v14h12v60z" fill="${b}" opacity=".75"/><path d="M230 180v-70h18v-12h12v12h18v70z" fill="${b}" opacity=".75"/><rect x="138" y="132" width="26" height="48" rx="13" fill="#0009"/>${[0,1,2].map(i=>`<rect x="${96+i*44}" y="104" width="10" height="16" rx="5" fill="${k}"/>`).join("")}`,
@@ -113,53 +123,52 @@ function portraitSVG(c, mood = "neutral"){
 /* ---------- WebGPU + runtime + local OpenAI server ---------- */
 async function detect(){
   if (MOCK){ S.gpu = {vendor:"demo"}; setGpu(true, "Demo mode"); return; }
-  if (!navigator.gpu){ setGpu(false, "No WebGPU · use Local server or Demo"); return; }
+  if (!navigator.gpu){ if (ST.on) setGpu(true, `Playing on ${ST.name || "your computer"}`); else setGpu(false, "No WebGPU · use Local server or Demo"); return; }
   try {
     const ad = await navigator.gpu.requestAdapter(); if (!ad) throw 0;
     S.gpu = ad; S.f16 = ad.features.has("shader-f16");
     const i = ad.info || {}; setGpu(true, `WebGPU · ${[i.vendor, i.architecture].filter(Boolean).join(" ") || "GPU ready"}${S.f16 ? "" : " · f32"}`);
-  } catch { setGpu(false, "No usable WebGPU GPU · use Local server"); }
+  } catch { if (ST.on) setGpu(true, `Playing on ${ST.name || "your computer"}`); else setGpu(false, "No usable WebGPU GPU · use Local server"); }
 }
 function setGpu(ok, t){ $("#gpuDot").className = "dot " + (ok ? "y" : "n"); $("#gpuTxt").textContent = t; if (!ok){ $("#ptxt").style.display = "block"; $("#ptxt").innerHTML = `No WebGPU in this browser. Switch runtime to <b>Local server</b> (Ollama / LM Studio), use Chrome/Edge/Safari 26+, or <a href="?mock#portal">try the scripted demo</a>.`; } renderRt(); }
 async function lib(){
   if (!S.lib){
     S.lib = await import(LIB);
     S.appConfig = {...S.lib.prebuiltAppConfig, cacheBackend: location.protocol === "file:" ? "indexeddb" : "cache"};
-    // filter optional models against what this WebLLM build actually ships
+    // hide catalog models this WebLLM build doesn't actually ship
     const avail = new Set((S.lib.prebuiltAppConfig?.model_list || []).map(m => m.model_id));
-    ORDER = ORDER.filter(k => RT[k].local || !avail.size || avail.has(RT[k].f16) || avail.has(RT[k].f32));
-    if (!ORDER.includes(DB.rt)) DB.rt = ORDER[0] || "pocket";
+    if (avail.size) for (const m of MODELS) m.gone = !avail.has(m.f16) && !avail.has(m.f32);
   }
   return S.lib;
 }
 async function checkCache(){
   if (MOCK || !S.gpu) return renderRt();
-  try { const w = await lib(); for (const k of ORDER) if (!RT[k].local) S.cached[k] = await w.hasModelInCache(modelId(k), S.appConfig); } catch (e) { console.warn(e); }
+  try { const w = await lib(); await Promise.all(MODELS.map(async m => { const id = buildOf(m, S.f16); if (id) S.cachedM[m.key] = await w.hasModelInCache(id, S.appConfig); })); } catch (e) { console.warn(e); }
   renderRt();
 }
 function createLocalEngine(cfg){
   const base = String(cfg.url || "http://localhost:11434/v1").replace(/\/+$/, "");
   const hdrs = () => ({"Content-Type":"application/json", ...(cfg.key ? {Authorization:"Bearer " + cfg.key} : {})});
-  let ctrl = null;
+  const live = new Set();   // several requests can be in flight at once (a game asking three characters the same thing)
   return {
     isLocal:true,
-    interruptGenerate(){ try { ctrl?.abort(); } catch {} ctrl = null; },
+    interruptGenerate(){ for (const c of live) try { c.abort(); } catch {} live.clear(); },
     chat:{completions:{
       async create(req){
-        ctrl = new AbortController();
+        const ctrl = new AbortController(); live.add(ctrl);
         const body = {...req, model:cfg.model || S.localModel || "llama3.2"};
-        if (body.response_format?.type === "json_object" && body.response_format.schema){
+        if (!cfg.station && body.response_format?.type === "json_object" && body.response_format.schema){   // the desktop app translates the schema itself; other servers get plain JSON mode
           body.response_format = {type:"json_object"};
         }
         const t0 = performance.now();
-        const res = await fetch(base + "/chat/completions", {method:"POST", headers:hdrs(), body:JSON.stringify(body), signal:ctrl.signal});
-        if (!res.ok) throw new Error(`Local server ${res.status}: ${(await res.text()).slice(0, 140)}`);
+        let res; try { res = await fetch(base + "/chat/completions", {method:"POST", headers:hdrs(), body:JSON.stringify(body), signal:ctrl.signal}); } catch (e) { live.delete(ctrl); throw e; }
+        if (!res.ok){ live.delete(ctrl); const t = await res.text(); let j = null; try { j = JSON.parse(t).error; } catch {} throw Object.assign(new Error(cfg.station && j?.message ? j.message : `Local server ${res.status}: ${t.slice(0, 140)}`), {status:res.status, code:j?.code}); }
         if (!req.stream){
-          const j = await res.json(); ctrl = null; return j;
+          try { return await res.json(); } finally { live.delete(ctrl); }
         }
         const reader = res.body.getReader(), dec = new TextDecoder();
         return (async function*(){
-          let buf = "", toks = 0;
+          let buf = "", toks = 0, sawUsage = false;
           try {
             while (true){
               const {value, done} = await reader.read(); if (done) break;
@@ -168,12 +177,15 @@ function createLocalEngine(cfg){
               for (const raw of lines){
                 const line = raw.trim(); if (!line.startsWith("data:")) continue;
                 const d = line.slice(5).trim(); if (!d || d === "[DONE]") continue;
-                try { const ch = JSON.parse(d); if (ch.choices?.[0]?.delta?.content) toks++; yield ch; } catch {}
+                let ch; try { ch = JSON.parse(d); } catch { continue; }
+                if (ch.choices?.[0]?.delta?.content) toks++;
+                if (ch.usage){ sawUsage = true; if (!ch.usage.extra?.decode_tokens_per_s) ch.usage.extra = {...ch.usage.extra, decode_tokens_per_s:toks / Math.max(0.05, (performance.now() - t0) / 1000)}; }
+                yield ch;
               }
             }
             const dt = Math.max(0.05, (performance.now() - t0) / 1000);
-            yield {choices:[], usage:{completion_tokens:toks, extra:{decode_tokens_per_s:toks / dt}}};
-          } finally { ctrl = null; }
+            if (!sawUsage) yield {choices:[], usage:{completion_tokens:toks, extra:{decode_tokens_per_s:toks / dt}}};   // servers that report usage themselves are not counted twice
+          } finally { live.delete(ctrl); }
         })();
       }
     }}
@@ -187,45 +199,52 @@ async function probeLocal(url, key){
   return (j.data || j.models || []).map(m => m.id || m.name).filter(Boolean);
 }
 function renderRt(){
-  if (!ORDER.includes(DB.rt)) DB.rt = ORDER[0] || "pocket";
-  $("#rtSel").innerHTML = ORDER.map(k => {
-    if (RT[k].local) return `<option value="${k}" ${DB.rt===k?"selected":""}>${RT[k].name}: ${S.localModel || DB.local.model || RT[k].model}</option>`;
-    return `<option value="${k}" ${DB.rt===k?"selected":""}>${RT[k].name}: ${RT[k].model} · ${gbOf(k)} GB${S.cached[k]?" · installed":""}</option>`;
-  }).join("");
-  const k = DB.rt, isLoc = !!RT[k]?.local;
-  $("#rtBtn").textContent = S.loaded === k ? "Running" : isLoc ? "Connect" : S.cached[k] ? "Start" : `Install ${gbOf(k)} GB`;
-  $("#rtBtn").disabled = !canUseRt(k) || S.loading || S.loaded === k;
-  $("#rtBtn").className = S.loaded === k ? "ok" : "go";
-  if ($("#localCfgBtn")) $("#localCfgBtn").hidden = !isLoc;
+  if (!ORDER.includes(DB.rt)) DB.rt = "pocket";
+  $("#rtSel").innerHTML = TIER_ORDER.map(k => `<optgroup label="${TIERS[k].name} · ${TIERS[k].budget}">${modelsIn(k).filter(m => runsHere(m, S.f16)).map(m => `<option value="${k}:${m.key}" ${DB.rt === k && modelFor(k).key === m.key ? "selected" : ""}>${TIERS[k].name}: ${m.name} · ${modelGb(m, S.f16)} GB${S.cachedM[m.key] ? " · installed" : ""}</option>`).join("")}</optgroup>`).join("")
+    + `<optgroup label="${ST.on ? "On " + esc(ST.name || "your computer") + " · outside the browser" : "Your own server · no download here"}"><option value="local" ${DB.rt === "local" ? "selected" : ""}>${RT.local.name}: ${esc(LOCAL_MODEL.name)}</option></optgroup>`;
+  const k = DB.rt, isLoc = isLocalRt(k);
+  $("#rtBtn").textContent = isRunning(k) ? "Running" : isLoc ? "Connect" : isCached(k) ? "Start" : `Install ${gbOf(k)} GB`;
+  $("#rtBtn").disabled = !canUseRt(k) || S.loading || isRunning(k);
+  $("#rtBtn").className = isRunning(k) ? "ok" : "go";
+  if ($("#localCfgBtn")) $("#localCfgBtn").hidden = !isLoc || ST.on;
   if ($("#muteBtn")) $("#muteBtn").textContent = DB.mute ? "🔇 Sound off" : "🔊 Sound on";
+  const cur = modelFor(k), top = isLoc ? null : modelsIn(k).find(m => runsHere(m, S.f16));
+  $("#rtNew").hidden = !(top && cur.classic && top.key !== cur.key); if (!$("#rtNew").hidden) $("#rtNew").textContent = `New for ${TIERS[k].name}: ${top.name}. Compare models on the Console page.`;
+  if ($("#v-console").classList.contains("on")) renderConsole();
 }
 function progress(p, t){ $("#bar").style.display = "block"; $("#ptxt").style.display = "block"; $("#barI").style.width = Math.round(p*100) + "%"; $("#ptxt").textContent = t; }
 async function loadRuntime(k){
-  if (S.loading || S.loaded === k) return;
-  if (RT[k]?.local){
+  if (S.loading || isRunning(k)) return;
+  if (isLocalRt(k)){
     S.loading = true; DB.rt = k; save(); renderRt(); if (G) renderGate();
     try {
-      progress(0.3, `Connecting to ${DB.local.url}…`);
-      const models = await probeLocal(DB.local.url, DB.local.key);
-      S.localModel = DB.local.model || models[0] || "";
-      if (!S.localModel) throw new Error("No models reported by server. Pick a model in Local server settings.");
-      S.engine = createLocalEngine({...DB.local, model:S.localModel});
-      S.loaded = k; if (BR.waiters.length) showGameGate(false);
-      progress(1, `Connected to local server (${S.localModel}).`);
+      if (ST.on) S.localModel = await stationReady();
+      else {
+        progress(0.3, `Connecting to ${DB.local.url}…`);
+        const models = await probeLocal(DB.local.url, DB.local.key);
+        S.localModel = DB.local.model || models[0] || "";
+        if (!S.localModel) throw new Error("No models reported by server. Pick a model in Local server settings.");
+      }
+      const old = S.engine; S.engine = createLocalEngine(ST.on ? localCfg() : {...DB.local, model:S.localModel});
+      if (old && !old.isLocal) old.unload?.().catch(() => {});   // free the GPU memory the in-browser model was holding
+      S.loaded = k; S.loadedModel = "local"; if (BR.waiters.length) showGameGate(false);
+      progress(1, ST.on ? `${S.localModel} is running on ${ST.name || "your computer"}.` : `Connected to local server (${S.localModel}).`);
       setTimeout(() => { $("#bar").style.display = "none"; }, 1200);
       toast(`Connected to ${S.localModel}`); runtimeReady();
     } catch (e) {
-      console.error(e); progress(0, `Couldn't connect to ${DB.local.url}: ${e?.message || e}. Make sure CORS is enabled (e.g. OLLAMA_ORIGINS=*).`);
-      openLocalDlg();
+      console.error(e);
+      if (ST.on){ progress(0, String(e?.message || e)); if (e?.code === "pair") openPairDlg(); else if (ST.level === "admin" && !ST.models.some(m => m.installed)) openSetup(); }
+      else { progress(0, `Couldn't connect to ${DB.local.url}: ${e?.message || e}. Make sure CORS is enabled (e.g. OLLAMA_ORIGINS=*).`); openLocalDlg(); }
     }
     S.loading = false; renderRt(); if (G){ renderGate(); renderRtWarn(); } if (!BR.waiters.length) showGameGate(false); else showGameGate(true);
     return;
   }
+  const m = modelFor(k);
   S.loading = true; DB.rt = k; save(); renderRt(); if (G) renderGate();
   try {
-    if (MOCK){ for (let p=0; p<=1; p+=.1){ progress(p, `Demo: pretending to fetch ${RT[k].model}… ${Math.round(p*100)}%`); await sleep(120); } }
+    if (MOCK){ for (let p=0; p<=1; p+=.1){ progress(p, `Demo: pretending to fetch ${m.name}… ${Math.round(p*100)}%`); await sleep(120); } }
     else {
-      const w = await lib(); const id = modelId(k); const cb = r => progress(r.progress, r.text);
+      const w = await lib(); const id = buildOf(m, S.f16); const cb = r => progress(r.progress, r.text);
       if (S.engine && !S.engine.isLocal){ S.engine.setInitProgressCallback?.(cb); await S.engine.reload(id); }
       else {
         try {
@@ -235,10 +254,14 @@ async function loadRuntime(k){
         } catch (e) { console.warn("Worker engine failed, using main thread", e); S.engine = await w.CreateMLCEngine(id, {appConfig:S.appConfig, initProgressCallback:cb}); }
       }
     }
-    S.loaded = k; S.cached[k] = true; if (BR.waiters.length) showGameGate(false);
-    progress(1, `${RT[k].model} is running on your GPU. It stays cached for next time.`);
-    setTimeout(() => { $("#bar").style.display = "none"; }, 1500); toast(`${RT[k].name} runtime ready`); runtimeReady();
-  } catch (e) { console.error(e); progress(0, `Couldn't start ${RT[k].model}: ${e?.message || e}. Try a smaller runtime or close other tabs.`); }
+    S.loaded = k; S.loadedModel = m.key; S.cachedM[m.key] = true; if (BR.waiters.length) showGameGate(false);
+    progress(1, `${m.name} is running on your GPU. It stays cached for next time.`);
+    setTimeout(() => { $("#bar").style.display = "none"; }, 1500); toast(`${TIERS[k].name} runtime ready: ${m.name}`); runtimeReady();
+  } catch (e) {
+    console.error(e); S.loaded = null; S.loadedModel = null;
+    const other = modelsIn(k).find(x => x.key !== m.key && runsHere(x, S.f16) && modelGb(x, S.f16) < modelGb(m, S.f16));
+    progress(0, `Couldn't start ${m.name}: ${e?.message || e}. ${other ? `Try ${other.name}, which needs less memory, ` : "Try a smaller runtime "}or close other tabs.`);
+  }
   S.loading = false; renderRt(); if (G){ renderGate(); renderRtWarn(); } if (!BR.waiters.length) showGameGate(false); else showGameGate(true);
 }
 function openLocalDlg(){
@@ -254,10 +277,10 @@ async function openCacheDlg(){
   let est = "";
   try { if (navigator.storage?.estimate){ const e = await navigator.storage.estimate(); const used = (e.usage || 0) / 1073741824, quota = (e.quota || 0) / 1073741824; est = `<p class="small">Browser storage used: <b>${used.toFixed(2)} GB</b> of ${quota.toFixed(1)} GB available.</p>`; } } catch {}
   if (!MOCK && S.gpu){ try { await checkCache(); } catch {} }
-  const rows = ORDER.filter(k => !RT[k].local).map(k => `<div class="brow"><span><b>${RT[k].name}</b> · ${esc(RT[k].model)} (${gbOf(k)} GB)</span><span>${S.cached[k] ? `<button type="button" class="ghost sm" data-delcache="${k}">Delete cache</button>` : '<span class="small">not cached</span>'}</span></div>`).join("");
-  $("#cacheBody").innerHTML = est + (rows || '<p class="small">No browser models available.</p>');
+  const rows = MODELS.filter(m => S.cachedM[m.key]).map(m => `<div class="brow"><span><b>${TIERS[m.tier].name}</b> · ${esc(m.name)} (${modelGb(m, S.f16)} GB)</span><span><button type="button" class="ghost sm" data-delcache="${m.key}">Delete cache</button></span></div>`).join("");
+  $("#cacheBody").innerHTML = est + (rows || '<p class="small">No models are stored in this browser yet.</p>') + '<p class="small">Every model, installed or not, is on the <a href="#console">Console page</a>.</p>';
 }
-$("#rtSel").onchange = e => { DB.rt = e.target.value; save(); renderRt(); if (G) renderGate(); };
+$("#rtSel").onchange = e => { const [k, mk] = e.target.value.split(":"); DB.rt = k; if (mk) DB.models[k] = mk; save(); renderRt(); if (G) renderGate(); };
 $("#rtBtn").onclick = () => loadRuntime(DB.rt);
 $("#localCfgBtn").onclick = openLocalDlg;
 $("#cacheBtn").onclick = openCacheDlg;
@@ -266,8 +289,7 @@ $("#cacheClose").onclick = () => { $("#cacheDlg").hidden = true; };
 $("#cacheBody").onclick = async e => {
   const k = e.target.dataset.delcache; if (!k) return;
   e.target.disabled = true; e.target.textContent = "Deleting…";
-  try { const w = await lib(); await w.deleteModelAllInfoInCache(modelId(k), S.appConfig); S.cached[k] = false; if (S.loaded === k){ S.loaded = null; S.engine = null; } toast(`Removed ${RT[k].name} from cache`); } catch (err) { toast("Couldn't clear cache: " + (err?.message || err)); }
-  renderRt(); openCacheDlg();
+  await removeModel(k); openCacheDlg();
 };
 $("#locClose").onclick = () => { $("#localDlg").hidden = true; };
 $("#locTest").onclick = async () => {
@@ -285,7 +307,7 @@ $("#locSave").onclick = () => {
 };
 
 /* ---------- model calls: a small judge and a short voice ---------- */
-function addTokens(n, tps){ DB.tokens += n; save(); $("#tokN").textContent = DB.tokens.toLocaleString(); if (tps){ $("#tpsChip").hidden = false; $("#tps").textContent = Math.round(tps); } }
+function addTokens(n, tps){ DB.tokens += n; save(); $("#tokN").textContent = DB.tokens.toLocaleString(); if (tps){ S.lastTps = tps; $("#tpsChip").hidden = false; $("#tps").textContent = Math.round(tps); } }
 async function judgeLine(c, text, mem, preHits){
   if (MOCK || !S.engine) return {rating:null, semanticRule:null, negatedRules:[]};
   const flags = mem?._flags || {};
@@ -303,10 +325,10 @@ async function judgeLine(c, text, mem, preHits){
   const req = ["rating"];
   if (wantRule){ props.rule = {type:"string", enum:["none", ...ruleNames]}; req.push("rule"); }
   try {
-    const r = await S.engine.chat.completions.create({messages:[{role:"system", content:sys}, {role:"user", content:`Line: "${text.replace(/["\[\]{}]/g, "").slice(0, 300)}"`}], temperature:0.1, max_tokens:40,
+    const r = await S.engine.chat.completions.create({messages:[{role:"system", content:sys}, {role:"user", content:`Line: "${text.replace(/["\[\]{}]/g, "").slice(0, 300)}"`}], temperature:0.1, max_tokens:40, ...genExtra(liveModel()),
       response_format:{type:"json_object", schema:JSON.stringify({type:"object", properties:props, required:req})}});
     addTokens(r.usage?.completion_tokens || 0);
-    const j = JSON.parse(r.choices[0].message.content);
+    const j = JSON.parse(stripThink(r.choices[0].message.content));
     const rating = ["good","neutral","bad"].includes(j.rating) ? j.rating : null;
     const semanticRule = wantRule && j.rule && j.rule !== "none" && ruleNames.includes(j.rule) ? j.rule : null;
     return {rating, semanticRule, negatedRules:[]};
@@ -318,6 +340,7 @@ function echoes(sentence, texts){
   return texts.some(t => { const T = wset(t); return w.filter(x => T.has(x)).length / w.length >= 0.8; });
 }
 function cleanVoice(s, c, final, direction){
+  s = stripThink(s);
   const ch = String(c.character || "Character");
   const nameTokens = [...new Set([ch, ch.split(/\s+/)[0], "Old " + ch].map(x => escRe(x.replace(/[^\w ]/g, "").trim())).filter(Boolean))];
   s = s.replace(/\(direction[^)]*\)?/gi, "").replace(/\*[^*\n]{0,120}\*?/g, " ").replace(/\[[^\]\n]*\]?/g, " ").replace(/\([^)\n]{0,80}\)/g, " ");
@@ -353,7 +376,7 @@ async function voice(c, playerText, direction, onDelta, final){
   G.debug.at(-1).direction = direction;
   if (MOCK){ const t = mockLine(c, direction); for (const w of t.split(/(?<=\s)/)){ await sleep(30); onDelta(w); } return t; }
   let raw = "";
-  const stream = await S.engine.chat.completions.create({messages:msgs, stream:true, stream_options:{include_usage:true}, temperature:c.style?.creativity ?? 0.8, top_p:0.9, presence_penalty:0.4, frequency_penalty:0.4, max_tokens:c.style?.length === "medium" ? 110 : 80});
+  const stream = await S.engine.chat.completions.create({messages:msgs, stream:true, stream_options:{include_usage:true}, temperature:c.style?.creativity ?? 0.8, top_p:0.9, presence_penalty:0.4, frequency_penalty:0.4, max_tokens:c.style?.length === "medium" ? 110 : 80, ...genExtra(liveModel())});
   for await (const ch of stream){ const d = ch.choices?.[0]?.delta?.content; if (d){ raw += d; onDelta(d); } if (ch.usage) addTokens(ch.usage.completion_tokens || 0, ch.usage.extra?.decode_tokens_per_s); }
   return raw;
 }
@@ -369,15 +392,16 @@ const st = (c, key) => c.stats.find(s => s.key === key);
 function newGame(c, resuming){
   G = {cart:c, stats:Object.fromEntries(c.stats.map(s => [s.key, s.start])), turn:0, history:[], over:false, end:null, mem:{}, debug:[], used:new Set(), hints:0, medalsRun:[], mood:"neutral", notes:[], log:[]};
   Object.assign(G.stats, {_grumpy:0, _searches:0, _spotted:0, _trades:[], _charm:0, _story:0});
-  stopGame?.();
+  stopGame?.(); stopVoice();
   if (!resuming){ DB.plays[c.id] = (DB.plays[c.id]||0) + 1; save(); }
   $("#log").innerHTML = ""; $("#end").classList.remove("on"); $("#overBar").hidden = true;
   if (!resuming){
     if (c.scene) addMsg("ev", c.scene);
-    if (c.opening){ addMsg("npc", c.opening); G.history.push({role:"assistant", content:c.opening}); }
+    if (c.daily) addMsg("sys", `Daily challenge · ${dailyMod(c.daily).name}: ${dailyMod(c.daily).desc}`);
+    if (c.opening){ addMsg("npc", c.opening); G.history.push({role:"assistant", content:c.opening}); sayLine(c.opening, c); }
   }
-  $("#pPic").innerHTML = portraitSVG(c, "neutral"); $("#pKick").textContent = `${genreName(c.genre)} · ${c.character}`; $("#pTitle").textContent = c.title;
-  $("#cartInfo").innerHTML = `${kb(cartSize(c))} cartridge · ${c.engine === "social" ? "conversation rules" : c.engine === "dice" ? "d20 rules" : "haggling rules"}${c.community ? ` · by ${esc(c.author)}${c.issue ? ` (<a href="${REPO_URL}/issues/${c.issue}" target="_blank" rel="noopener">submission</a>)` : ""}` : ""}${USER_CARTS.some(x => x.id === c.id) ? ` · <a href="#edit-${esc(c.id)}">edit this cart</a>` : ` · <a href="#fork-${esc(c.id)}">remix this cart</a>`} · <a href="#" data-sharecart>copy a play link</a>. The rules decide every number; the model only voices ${esc(c.character)}.<br>Built for ${RT[c.runtime]?.name || "Pocket"}. Adapter: none, prompt only.`;
+  $("#pPic").innerHTML = portraitSVG(c, "neutral"); $("#pKick").textContent = `${c.daily ? "Daily challenge · " : ""}${genreName(c.genre)} · ${c.character}`; $("#pTitle").textContent = c.title;
+  $("#cartInfo").innerHTML = `${kb(cartSize(c))} cartridge · ${c.engine === "social" ? "conversation rules" : c.engine === "dice" ? "d20 rules" : "haggling rules"}${c.community ? ` · by ${esc(c.author)}${c.issue ? ` (<a href="${REPO_URL}/issues/${+c.issue || 0}" target="_blank" rel="noopener">submission</a>)` : ""}` : ""}${USER_CARTS.some(x => x.id === c.id) ? ` · <a href="#edit-${esc(c.id)}">edit this cart</a>` : ` · <a href="#fork-${esc(c.id)}">remix this cart</a>`} · <a href="#" data-sharecart>copy a play link</a>. The rules decide every number; the model only voices ${esc(c.character)}.<br>Built for ${RT[c.runtime]?.name || "Pocket"}. Adapter: none, prompt only.`;
   renderSugg(); renderMeters(); renderGate(); renderShareBar(c); renderHelp(); renderNotes(); renderRtWarn();
 }
 function setPortrait(mood){
@@ -417,11 +441,11 @@ function renderGate(){
   $("#gate").hidden = ready;
   $("#inp").hidden = !ready || !!G?.over;
   $("#overBar").hidden = !G?.over;
-  const k = DB.rt, isLoc = !!RT[k]?.local;
-  $("#gateTxt").textContent = !S.checked ? "Checking for WebGPU…" : isLoc ? `Local server: ${DB.local.url}${DB.local.model ? " · " + DB.local.model : ""}.` : S.gpu ? `${RT[k].name} runtime: ${RT[k].model}, ${gbOf(k)} GB, downloaded once and cached.` : "No WebGPU in this browser. Connect a local Ollama / LM Studio server, or try demo mode.";
+  const k = DB.rt, isLoc = isLocalRt(k);
+  $("#gateTxt").textContent = !S.checked ? "Checking for WebGPU…" : isLoc ? (ST.on ? stationGateText() : `Local server: ${DB.local.url}${DB.local.model ? " · " + DB.local.model : ""}.`) : S.gpu ? `${RT[k].name} runtime: ${RT[k].model}, ${gbOf(k)} GB, downloaded once and cached.` : "No WebGPU in this browser. Connect a local Ollama / LM Studio server, or try demo mode.";
   $("#gateBtn").disabled = !canUseRt(k) || S.loading;
   $("#gateBtn").hidden = S.checked && !canUseRt(k);
-  $("#gateBtn").textContent = S.loading ? (isLoc ? "Connecting…" : "Installing…") : isLoc ? "Connect local server" : S.cached[k] ? "Start runtime" : "Install and play";
+  $("#gateBtn").textContent = S.loading ? (isLoc ? "Connecting…" : "Installing…") : isLoc ? (ST.on ? "Start playing" : "Connect local server") : isCached(k) ? "Start runtime" : "Install and play";
   if ($("#gateLocalBtn")) $("#gateLocalBtn").hidden = !(S.checked && !S.gpu && !isLoc);
 }
 $("#gateBtn").onclick = () => loadRuntime(DB.rt);
@@ -432,14 +456,14 @@ function renderMeters(){
   $("#meters").innerHTML = c.stats.map(s => {
     const v = G.stats[s.key], pct = clamp((v - s.min) / ((s.max - s.min)||1) * 100, 0, 100);
     const goal = [s.win!=null && `win at ${s.win}`, s.winBelow!=null && `win at ${s.winBelow} or less`, s.loseBelow!=null && s.loseBelow>0 && `lose at ${s.loseBelow}`, s.loseAbove!=null && `lose at ${s.loseAbove}`].filter(Boolean).join(" · ");
-    const extra = c.engine === "barter" && s.key === "PRICE" ? `your budget: ${c.budget} ${c.barter.cur}` : c.engine === "social" && s === c.stats[0] ? `mood: ${moodOf(c, v)}` : "";
+    const extra = c.engine === "barter" && s.key === "PRICE" ? `your budget: ${+c.budget} ${esc(c.barter.cur)}` : c.engine === "social" && s === c.stats[0] ? `mood: ${esc(moodOf(c, v))}` : "";
     const scale = s.mode === "set" || s.max <= 20 ? `${v}` : `${v}/${s.max}`;
-    return `<div class="meter"><div class="l"><span>${esc(s.label)}</span><b>${scale}</b></div><div class="mb"><i style="width:${s.mode==="set"?clamp(v/c.stats[0].start*100,0,100):pct}%;background:${hex(s.color)||"var(--or)"}"></i></div>${goal||extra?`<div class="goal">${[goal, extra].filter(Boolean).join(" · ")}</div>`:""}</div>`;
-  }).join("") + (c.sheet ? `<div class="small">Your sheet: ${Object.entries(c.sheet).map(([k,v])=>`${k} +${v}`).join(" · ")}</div>` : "");
+    return `<div class="meter"><div class="l"><span>${esc(s.label)}</span><b>${scale}</b></div><div class="mb"><i style="width:${s.mode==="set"?clamp(v/c.stats[0].start*100,0,100):pct}%;background:${hex(s.color)||"var(--acc)"}"></i></div>${goal||extra?`<div class="goal">${[goal, extra].filter(Boolean).join(" · ")}</div>`:""}</div>`;
+  }).join("") + (c.sheet ? `<div class="small">Your sheet: ${Object.entries(c.sheet).map(([k,v])=>`${esc(k)} +${+v}`).join(" · ")}</div>` : "");
 }
 function addMsg(kind, text, who, record = true){
   const d = document.createElement("div"); d.className = "msg " + kind;
-  if (kind === "npc" || kind === "you") d.innerHTML = `<span class="who">${esc(who || (kind === "you" ? "You" : G.cart.character))}</span><span class="t"></span>`;
+  if (kind === "npc" || kind === "you") d.innerHTML = `<span class="who">${kind === "you" ? avatarSVG(PR().avatar, 18) : ""}${esc(who || (kind === "you" ? PR().name || "You" : G.cart.character))}</span><span class="t"></span>`;
   (d.querySelector(".t") || d).textContent = text; $("#log").append(d); scroll();
   if (record && G){ const entry = {kind, text, ...(who ? {who} : {})}; G.log.push(entry); d._entry = entry; }
   return d;
@@ -484,6 +508,7 @@ async function speak(playerText, direction, opts = {}){
   if (opts.suffix) line = (line + " " + opts.suffix).trim();
   tEl.classList.remove("cur"); tEl.textContent = line;
   if (bub._entry) bub._entry.text = line;
+  if (line) sayLine(line, c);
   G.history.push({role:"user", content:playerText}, {role:"assistant", content:line});
   G.debug.at(-1).line = line; setSend(false);
   return bub;
@@ -492,7 +517,7 @@ async function speak(playerText, direction, opts = {}){
 async function turn(text){
   text = text.trim().slice(0, 400);
   if (S.busy || G.over || !text) return;
-  const c = G.cart; S.busy = true; G.turn++; G.used.add(text); SFX.play("send");
+  const c = G.cart; S.busy = true; G.turn++; G.used.add(text); stopVoice(); SFX.play("send");
   addMsg("you", text); $("#sugg").innerHTML = "";
   const dbg = {turn:G.turn, input:text}; G.debug.push(dbg);
   let end = null;
@@ -554,15 +579,16 @@ function score(){ const c = G.cart; if (c.engine === "dice") return `${G.stats.H
 function finish(e){
   G.over = true; G.end = e; renderMeters(); renderGate();
   SFX.play(e.won ? "win" : "lose");
-  const c = G.cart; DB.best[c.id] = e.won ? "won" : (DB.best[c.id] || "played"); save();
+  const c = G.cart; e.firstClear = !!e.won && DB.best[c.id] !== "won"; DB.best[c.id] = e.won ? "won" : (DB.best[c.id] || "played"); save();
   endExtras(c, e); renderHelp();
   $("#endc").className = "endc" + (e.won ? " win" : ""); $("#endK").textContent = score(); $("#endT").textContent = e.title; $("#endP").textContent = e.text;
   renderRate(); $("#end").classList.add("on"); $("#again").focus();
 }
 function renderRate(){ const id = G.cart.id, v = DB.rate[id] || 0; $("#rate").innerHTML = [1,2,3,4,5].map(n => `<button type="button" data-n="${n}" class="${n<=v?"on":""}" aria-label="${n} stars">★</button>`).join(""); }
 $("#rate").onclick = e => { const n = +e.target.dataset.n; if (!n) return; DB.rate[G.cart.id] = n; save(); renderRate(); };
-$("#again").onclick = () => newGame(G.cart);
-$("#overAgain").onclick = () => newGame(G.cart);
+const playAgain = () => { const ch = G.challenge; newGame(G.cart); if (ch){ G.challenge = ch; renderShareBar(G.cart); } };
+$("#again").onclick = playAgain;
+$("#overAgain").onclick = playAgain;
 $("#overResult").onclick = () => { if (G?.end) $("#end").classList.add("on"); };
 function setSend(on){ const b = $("#send"); b.textContent = on ? "Stop" : "Send"; b.dataset.stop = on ? "1" : ""; }
 $("#form").onsubmit = e => { e.preventDefault(); if ($("#send").dataset.stop){ try { S.engine?.interruptGenerate(); } catch {} return; } const v = $("#txt").value; $("#txt").value = ""; turn(v); };
@@ -594,7 +620,7 @@ function gameCard(g){
 }
 function renderPortal(mode){
   const day = Math.floor(Date.now() / 864e5), f = BUILTIN[day % BUILTIN.length];
-  $("#featured").innerHTML = `<div class="feat">${art(f)}<div class="ov"><span class="kick">Daily feature · ${esc(genreName(f.genre))}</span><h1>${esc(f.title)}</h1><p class="lede">${esc(f.blurb)}</p><div class="row"><a href="#${DB.saves[f.id] ? "continue" : "play"}-${f.id}"><button class="go" tabindex="-1">${DB.saves[f.id] ? "Continue" : "Play now"}</button></a><a href="#info-${f.id}"><button class="ghost" tabindex="-1">Details and medals</button></a></div></div></div>`;
+  if (todayDaily()) renderDaily(); else $("#featured").innerHTML = `<div class="feat">${art(f)}<div class="ov"><span class="kick">Daily feature · ${esc(genreName(f.genre))}</span><h1>${esc(f.title)}</h1><p class="lede">${esc(f.blurb)}</p><div class="row"><a href="#${DB.saves[f.id] ? "continue" : "play"}-${f.id}"><button class="go" tabindex="-1">${DB.saves[f.id] ? "Continue" : "Play now"}</button></a><a href="#info-${f.id}"><button class="ghost" tabindex="-1">Details and medals</button></a></div></div></div>`;
   const yours = mode === "yours";
   $("#pitch").hidden = yours || PR().onboarded && (PR().stats.plays > 0 || Object.keys(DB.plays).length > 0);
   $("#featured").hidden = yours; $("#browseBar").hidden = yours; $("#tagRow").hidden = yours; $("#contSec").hidden = true;
@@ -628,6 +654,11 @@ function route(){
   if (h.startsWith("info-")){ show("info"); if (!renderInfo(h.slice(5))) location.hash = "#portal"; window.scrollTo(0, 0); return; }
   if (h.startsWith("by-")){ show("info"); renderBy(decodeURIComponent(h.slice(3))); window.scrollTo(0, 0); return; }
   if (h === "me"){ show("me"); renderMe(); return; }
+  if (h === "console"){ show("console"); renderConsole(); return; }
+  if (h === "dev"){ show("dev"); renderDev(); window.scrollTo(0, 0); return; }
+  if (h === "shop"){ show("shop"); renderShop(); return; }
+  if (h === "daily"){ if (playDaily()) return; }
+  if (h.startsWith("x-")){ openChallenge(h.slice(2)); return; }
   if (h.startsWith("profile-")){ importProfile(h.slice(8)); return; }
   if (h.startsWith("play-")){ const c = cartById(h.slice(5)); if (c){ show("play"); newGame(c); window.scrollTo(0, 0); return; } }
   if (h.startsWith("game-")){ const g = h === "game-test" ? BR.pendingTest : allGames().find(x => x.id === h.slice(5)); if (g){ show("game"); playGame(g); window.scrollTo(0, 0); return; } }
@@ -644,7 +675,7 @@ document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#end").
 let PROBED = null;
 function probe(){ return PROBED || (PROBED = probe1()); }
 async function probe1(){
-  if (MOCK) return;
+  if (MOCK || await stationBoot()) return;   // with the desktop app there, the page works without reaching any model host
   const t = new Promise(r => setTimeout(() => r("slow"), 4000));
   const f = fetch("https://huggingface.co/api/models/mlc-ai/Llama-3.2-1B-Instruct-q4f16_1-MLC", {method:"HEAD", mode:"no-cors", cache:"no-store"}).then(() => "ok", () => "blocked");
   if (await Promise.race([f, t]) === "blocked"){ MOCK = PREVIEW = true; $("#demoBar").hidden = false; $("#demoTxt").textContent = "Shared preview: scripted replies, no model. The playable version runs a real model on your own GPU."; }
@@ -652,5 +683,5 @@ async function probe1(){
 let dl = null;
 (window.claude?.use ? Promise.resolve(window.claude.use("downloads")).catch(() => null) : Promise.resolve(null)).then(d => { dl = d; showDl(); });
 function showDl(){ $("#dlBtn").hidden = !(dl && PREVIEW); }
-$("#dlBtn").onclick = async () => { try { await dl.save({filename:"cartridge-zone.html", data:SRC}); toast("Saved. Serve it locally and open in Chrome"); } catch (e) { if (e?.code === "declined") return; if (e?.code === "rate_limited") return toast("One moment, then try again"); $("#dlBtn").hidden = true; toast("Downloads aren't available here"); } };
+$("#dlBtn").onclick = async () => { try { await dl.save({filename:"igloo.html", data:SRC}); toast("Saved. Serve it locally and open in Chrome"); } catch (e) { if (e?.code === "declined") return; if (e?.code === "rate_limited") return toast("One moment, then try again"); $("#dlBtn").hidden = true; toast("Downloads aren't available here"); } };
 

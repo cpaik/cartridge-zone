@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Inside Voice</title>
+<style>
+  /* Inside Voice: you are the planner in the van. Three specialists are inside the building, each run by the model, each
+     knowing only what they can see and what you say on the radio. They have their own heads: one is greedy, one is jumpy,
+     one does only what it is told. The building, the guards, the locks and every dice roll are code. */
+  :root{--bg:#0a0d12;--panel:#12161e;--line:#232a36;--ink:#e8ebf0;--dim:#8a93a3;--a:#5ce0c6;--b:#ffb454;--c:#c79bff;--bad:#ff5d6c;--ok:#7ee0a1}
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
+  button{font:inherit;color:inherit;background:#1a202b;border:1px solid var(--line);border-radius:8px;padding:7px 11px;cursor:pointer}
+  button:hover:not(:disabled){border-color:var(--a)}
+  button:disabled{opacity:.45;cursor:default}
+  button.pri{background:var(--a);color:#04231d;border-color:var(--a);font-weight:650}
+  header{display:flex;gap:14px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+  header h1{font:700 16px/1 ui-monospace,Menlo,monospace;letter-spacing:.16em;margin:0;text-transform:uppercase;color:var(--a)}
+  .sp{flex:1}
+  .stat{font:13px ui-monospace,Menlo,monospace;white-space:nowrap}
+  .heat{display:inline-flex;gap:3px;vertical-align:middle}
+  .heat i{width:12px;height:12px;border-radius:2px;background:#222a36}
+  .heat i.on{background:var(--b)} .heat i.hot{background:var(--bad)}
+  main{display:grid;grid-template-columns:250px minmax(0,1fr) 320px;gap:12px;padding:12px;height:calc(100% - 52px);min-height:540px}
+  @media (max-width:1000px){main{grid-template-columns:1fr;height:auto}}
+  .col{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px;overflow:auto;min-height:0}
+  h2{font:600 12px/1 system-ui;letter-spacing:.12em;text-transform:uppercase;color:var(--dim);margin:0 0 8px}
+  .cr{border:1px solid var(--line);border-left-width:4px;border-radius:10px;padding:9px;margin-bottom:8px}
+  .cr b{display:block}
+  .cr .f{font-size:12.5px;color:var(--dim)}
+  .cr .l{font-size:12.5px;margin-top:5px}
+  .cr.out{opacity:.6} .cr.caught{opacity:.6;border-color:var(--bad)}
+  #mapwrap{display:flex;flex-direction:column;padding:10px;gap:8px}
+  svg{width:100%;height:auto;max-height:56vh;display:block}
+  .room{fill:#161c27;stroke:#2c3646;stroke-width:1.5}
+  .room.route{fill:#1d1a22}
+  .rname{font:600 11px system-ui;fill:#c9d1dd}
+  .rsub{font:10px ui-monospace,Menlo,monospace;fill:#7f8898}
+  .door{stroke-width:7;stroke-linecap:round}
+  .dlab{font:700 9px ui-monospace,Menlo,monospace;fill:#0a0d12;text-anchor:middle;dominant-baseline:central}
+  .tok text{font:700 11px system-ui;fill:#0a0d12;text-anchor:middle;dominant-baseline:central}
+  #log{flex:1;overflow:auto;min-height:150px;border-top:1px solid var(--line);padding-top:8px;font-size:14px}
+  .ln{margin:0 0 6px}
+  .ln.you{color:#fff}
+  .ln.sys{color:var(--dim);font-style:italic}
+  .ln.bad{color:var(--bad)} .ln.good{color:var(--ok)}
+  #bar{display:flex;gap:8px}
+  #q{flex:1;min-width:0;font:inherit;color:inherit;background:#0c1017;border:1px solid var(--line);border-radius:8px;padding:9px 11px}
+  .small{font-size:12.5px;color:var(--dim)}
+  .key{display:grid;grid-template-columns:auto 1fr;gap:4px 8px;font-size:12.5px;color:var(--dim);align-items:center}
+  .sw{width:22px;height:6px;border-radius:3px;display:inline-block}
+  #veil{position:fixed;inset:0;background:#06080cee;display:grid;place-items:center;padding:20px;z-index:5}
+  #veil[hidden]{display:none}
+  .card{max-width:580px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:22px;display:grid;gap:12px}
+  .card h1{font:700 24px/1.1 ui-monospace,Menlo,monospace;letter-spacing:.1em;margin:0;color:var(--a)}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+</style>
+</head>
+<body>
+<header><h1>Inside Voice</h1><span class="stat" id="sJob"></span><span class="sp"></span><span class="stat" id="sTick"></span><span class="stat">Heat <span class="heat" id="heat"></span></span><span class="stat" id="sAlarm"></span><button id="again">New job</button></header>
+<main>
+  <section class="col"><h2>Your crew</h2><div id="crew"></div><p class="small">They hear everything you say on the radio and decide for themselves what to do about it. They only know what they can see from where they stand.</p></section>
+  <section class="col" id="mapwrap"><div id="map"></div><div id="log" aria-live="polite"></div>
+    <form id="bar"><input id="q" maxlength="400" autocomplete="off" placeholder="Talk to your crew. Use their names." aria-label="Radio message"><button class="pri" id="send">Send</button><button type="button" id="hold">Stay quiet</button></form></section>
+  <section class="col"><h2>The job</h2><p id="brief" class="small"></p><h2 style="margin-top:14px">Blueprint key</h2>
+    <div class="key"><span class="sw" style="background:#3ccf7a"></span><span>open door</span><span class="sw" style="background:#ffb454"></span><span>locked: needs picking</span><span class="sw" style="background:#5aa8ff"></span><span>keypad: needs hacking</span>
+      <span>◆</span><span>something worth taking</span><span>◉</span><span>live camera: walking into its room adds heat</span><span style="color:var(--bad)">▲</span><span>a guard one of your people can see or hear (same room or next door)</span><span>░</span><span>rooms on a guard's round</span></div>
+    <p class="small" style="margin-top:12px">Each message you send, or each time you stay quiet, is one beat: everyone inside acts once, then the guards move. Guards walk their round every other beat, faster once the heat is up. Heat 8 trips the alarm, and the police take 8 beats to arrive.</p></section>
+</main>
+<div id="veil"><div class="card"><h1>INSIDE VOICE</h1><p>You planned it. You are not going in. Three specialists are at the loading dock with earpieces, and you are in a van across the street with the blueprint and a radio.</p>
+  <p class="small">Tell them what to do in plain words. They are not puppets: each one is run by the model, sees only their own surroundings, and has a temperament you'll have to learn. Get the prize out of the vault and at least one of them back to the van.</p>
+  <div class="small" id="steps" style="min-height:1.4em"></div><div class="row"><button class="pri" id="begin" disabled>Start the job</button><button id="resume" hidden>Back to the job in progress</button></div></div></div>
+
+<script id="core">
+/* The building and everything that happens in it. No page, no model: this block runs in tests as plain JavaScript. */
+const Core = (() => {
+  const W = 4, H = 3, N = W * H, HERE = -1, VAN = -2, MAXT = 48, ALARM_AT = 8, POLICE = 8;
+  const ROLES = [{id: "lock", title: "locksmith", best: "pick", can: "pick locked doors"}, {id: "wire", title: "hacker", best: "hack", can: "hack keypads and, from the Security Office, the cameras"}, {id: "face", title: "grifter", best: "distract", can: "talk a guard into standing still for a while"}];
+  const ODDS = {pick: [0.8, 0.2], hack: [0.8, 0.2], distract: [0.85, 0.25]};   // [the specialist, anyone else]
+  const TRAITS = {
+    greedy: "You cannot walk past something valuable. If there is anything worth taking in your room, or one door away, you go for it, unless the planner has told you by name, firmly, to leave it.",
+    jumpy: "Guards frighten you badly. If you can see one, you hide or stay put, whatever the plan was, unless the planner has just told you by name why it is safe to move.",
+    cocky: "You think you are the best in the business. If you see a quicker way than the planner's, you take it and say so afterwards.",
+    literal: "You do exactly and only what the planner tells you, and nothing on your own initiative. With no instruction for you, you wait and ask what you should do.",
+    loyal: "You will not leave the building while one of the others is still inside and free, unless the planner explains why you must."};
+  const DOS = ["go", "pick", "hack", "distract", "grab", "hide", "wait"];
+  const POOL = ["Mail Room", "Staff Corridor", "Kitchen", "Lobby", "Gallery", "Archive", "Server Room", "Workshop", "Cloakroom", "Boiler Room"];
+  const rng = seed => { let a = seed >>> 0; return () => { a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; };
+  const txt = (v, n) => String(v ?? "").replace(/[<>]/g, "").replace(/\s+/g, " ").trim().slice(0, n);
+  const grid = id => { const x = id % W, y = Math.floor(id / W), o = []; if (x > 0) o.push(id - 1); if (x < W - 1) o.push(id + 1); if (y > 0) o.push(id - W); if (y < H - 1) o.push(id + W); return o; };
+
+  function build(seed){
+    const r = rng(seed), shuffle = a => { a = [...a]; for (let i = a.length - 1; i > 0; i--){ const j = Math.floor(r() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+    const entry = (H - 1) * W, vault = W - 1, ante = r() < 0.5 ? vault - 1 : vault + W, doors = [], has = (a, b) => doors.some(d => (d.a === a && d.b === b) || (d.a === b && d.b === a));
+    const seen = new Set([entry]), stack = [entry];
+    while (stack.length){ const cur = stack[stack.length - 1], opts = shuffle(grid(cur)).filter(n => n !== vault && !seen.has(n)); if (!opts.length){ stack.pop(); continue; } seen.add(opts[0]); doors.push({a: cur, b: opts[0]}); stack.push(opts[0]); }
+    const spare = []; for (let a = 0; a < N; a++) for (const b of grid(a)) if (a < b && a !== vault && b !== vault && !has(a, b)) spare.push({a, b});
+    doors.push(...shuffle(spare).slice(0, 3));
+    const m = {seed, entry, vault, ante, doors, rooms: []};
+    const way = path(m, entry, ante, true), onWay = []; for (let i = 0; i + 1 < way.length; i++) onWay.push(doorOf(m, way[i], way[i + 1]));
+    doors.forEach(d => { d.type = "open"; });
+    const locks = shuffle(onWay).slice(0, Math.min(2, onWay.length)); locks.forEach(d => d.type = "lock");
+    const others = shuffle(doors.filter(d => d.type === "open")); if (others[0]) others[0].type = "lock"; if (others[1]) others[1].type = "keypad";
+    doors.push({a: ante, b: vault, type: "keypad"});
+    doors.forEach(d => { d.open = d.type === "open"; });
+    const free = shuffle([...Array(N).keys()].filter(i => ![entry, vault, ante].includes(i)));
+    const far = free.filter(i => path(m, entry, i, true).length >= 3); m.sec = (far.length ? far : free)[0];
+    const plain = free.filter(i => i !== m.sec), cams = new Set([ante, ...plain.slice(0, 2)]), loot = new Set(plain.slice(2, 4));
+    const names = shuffle(POOL); let k = 0;
+    for (let i = 0; i < N; i++) m.rooms.push({id: i, name: i === entry ? "Loading Dock" : i === vault ? "Vault" : i === ante ? "Antechamber" : i === m.sec ? "Security Office" : names[k++], cam: cams.has(i), loot: i === vault ? "prize" : loot.has(i) ? "extra" : null});
+    // two guards, each walking back and forth between two rooms; never the dock or the vault
+    const inner = [...Array(N).keys()].filter(i => i !== entry && i !== vault), route = () => { let best = null; for (let t = 0; t < 30; t++){ const [a, b] = shuffle(inner), p = path(m, a, b, true, [entry, vault]); if (p.length >= 3 && p.length <= 5 && !grid(entry).includes(p[0])) return p; if (p.length >= 2 && (!best || p.length > best.length)) best = p; } return best || [inner[0]]; };
+    m.routes = [route(), route()];
+    return m;
+  }
+  function doorOf(m, a, b){ return m.doors.find(d => (d.a === a && d.b === b) || (d.a === b && d.b === a)) || null; }
+  const nbrs = (m, id) => m.doors.filter(d => d.a === id || d.b === id).map(d => ({to: d.a === id ? d.b : d.a, door: d}));
+  /* Shortest way from a to b. through: walk through closed doors too (a route to plan along, or a guard with keys). */
+  function path(m, a, b, through, avoid = []){
+    if (a === b) return [a];
+    const prev = new Map([[a, -1]]), q = [a];
+    while (q.length){ const cur = q.shift(); for (const {to, door} of nbrs(m, cur)){ if (prev.has(to) || avoid.includes(to) || (!through && !door.open)) continue; prev.set(to, cur); if (to === b){ const p = [b]; let c = cur; while (c !== -1){ p.unshift(c); c = prev.get(c); } return p; } q.push(to); } }
+    return [];
+  }
+  function fallbackDress(){
+    return {venue: "the Aldermoor Collection", prize: "the Kestrel Diadem", extra: "a tray of uncut stones", crew: [{name: "Pins", manner: "dry, economical, mildly amused"}, {name: "Juno", manner: "fast, technical, talks to the hardware"}, {name: "Marlowe", manner: "smooth, theatrical, never rattled out loud"}]};
+  }
+  const DRESS_SCHEMA = {type: "object", properties: {venue: {type: "string"}, prize: {type: "string"}, extra: {type: "string"}, crew: {type: "array", minItems: 3, maxItems: 3, items: {type: "object", properties: {name: {type: "string"}, manner: {type: "string"}}, required: ["name", "manner"]}}}, required: ["venue", "prize", "extra", "crew"]};
+  const dressPrompt = traits => `Invent the particulars of a heist story (fiction, light in tone, nobody gets hurt).
+- "venue": the building being robbed tonight, as a name beginning with "the".
+- "prize": the one famous object in its vault, beginning with "the".
+- "extra": a lesser valuable lying about elsewhere in the building, beginning with "a" or "an".
+- "crew": exactly 3 people in this order: a locksmith, a hacker, a grifter. Each has a one-word street "name" (all different, easy to tell apart, not ordinary first names) and a "manner" of speaking in a few words. Their temperaments, in the same order: ${traits.map(t => t).join(", ")}.`;
+  function checkDress(d){
+    try { const o = {venue: txt(d.venue, 50), prize: txt(d.prize, 50), extra: txt(d.extra, 50), crew: d.crew.slice(0, 3).map(c => ({name: txt(c.name, 16).replace(/[^\p{L}\p{N}' -]/gu, ""), manner: txt(c.manner, 90)}))};
+      return o.venue && o.prize && o.extra && o.crew.length === 3 && o.crew.every(c => c.name.length >= 2) && new Set(o.crew.map(c => c.name.toLowerCase())).size === 3 ? o : null; } catch { return null; }
+  }
+  function pickTraits(seed){ const r = rng(seed ^ 0x5bd1e995), k = Object.keys(TRAITS); for (let i = k.length - 1; i > 0; i--){ const j = Math.floor(r() * (i + 1)); [k[i], k[j]] = [k[j], k[i]]; } return k.slice(0, 3); }
+  function newJob(seed, dress){
+    const m = build(seed), tr = pickTraits(seed);
+    return {v: 1, seed, m, dress, tick: 0, heat: 0, cams: true, alarm: null, radio: [], over: null,
+      crew: ROLES.map((ro, i) => ({role: ro.id, trait: tr[i], at: m.entry, has: [], status: "in", hiding: false, spotted: false, plan: "", last: "You are at the loading dock. The job is on."})),
+      guards: m.routes.map(rt => ({route: rt, i: 0, dir: 1, at: rt[0], frozen: 0}))};
+  }
+  const room = (st, id) => id === VAN ? "the van" : st.m.rooms[id].name;
+  const whoName = (st, i) => st.dress.crew[i].name;
+  /* Which guards someone standing in this room knows about: in the room, or next door (seen through an open door, heard through a
+     closed one). With the cameras hacked, all of them. */
+  function seenFrom(st, id){ const near = new Set([id, ...nbrs(st.m, id).map(n => n.to)]); return st.guards.map((g, i) => i).filter(i => !st.cams || near.has(st.guards[i].at)); }
+  const known = st => new Set(st.crew.filter(c => c.status === "in").flatMap(c => seenFrom(st, c.at)));
+
+  /* What one crew member is told each beat: only their own surroundings, the blueprint, and the radio. */
+  function view(st, i, msg){
+    const c = st.crew[i], m = st.m, here = m.rooms[c.at], ex = nbrs(m, c.at).map(n => `${m.rooms[n.to].name} (${n.door.open ? "door open" : n.door.type === "lock" ? "LOCKED, needs picking" : "KEYPAD, needs hacking"})`);
+    const mates = st.crew.map((o, j) => j !== i && o.status === "in" && o.at === c.at ? whoName(st, j) : null).filter(Boolean), gs = seenFrom(st, c.at).map(g => st.guards[g]).map(g => `one in ${g.at === c.at ? "THIS ROOM" : m.rooms[g.at].name + (nbrs(m, c.at).some(n => n.to === g.at) ? ", next door" : "")}${g.frozen ? " (distracted, standing still)" : ""}`);
+    // who has the prize is said on the radio the moment it is taken, so everyone knows; nobody is left reaching for it
+    const holder = st.crew.findIndex(o => o.has.includes("prize")), lying = m.rooms.find(r => r.loot === "prize" && r.id !== m.vault);
+    const prize = holder === i ? null : holder >= 0 ? `${st.dress.prize}: ${whoName(st, holder)} has it${st.crew[holder].status === "out" ? " and is out, in the van. There is nothing left to take in the Vault: the job now is to get out" : ""}.` : lying ? `${st.dress.prize}: dropped in ${lying.name} when the one carrying it was caught.` : null;
+    const others = st.crew.map((o, j) => j === i ? null : `${whoName(st, j)} (${ROLES[j].title}): ${o.status === "in" ? "inside" : o.status === "out" ? "out, in the van" : "caught"}`).filter(Boolean);
+    return [`Beat ${st.tick + 1}. Heat ${st.heat} of ${ALARM_AT}${st.alarm != null ? `. THE ALARM IS RINGING: police in ${st.alarm} beats` : ""}.`,
+      `You are in: ${here.name}. Doors from here: ${ex.join("; ")}.${c.at === m.entry ? " The van is outside this room." : ""}`,
+      `In this room: ${[mates.length ? mates.join(" and ") + " with you" : "nobody else from the crew", here.loot ? (here.loot === "prize" ? st.dress.prize + " (THE PRIZE)" : st.dress.extra + " (worth taking)") : null, here.cam && st.cams ? "a live camera" : null, c.at === m.sec && st.cams ? "the camera console (can be hacked from here)" : null].filter(Boolean).join("; ")}.`,
+      `Guards you can see or hear: ${gs.length ? gs.join("; ") : "none"}.`, `You are carrying: ${c.has.length ? c.has.map(l => l === "prize" ? st.dress.prize : st.dress.extra).join(", ") : "nothing"}.`,
+      `What just happened to you: ${c.last}${c.stuck ? " That is the same result as the beat before: doing it again will not change it. Do something else." : ""}`, `The others: ${others.join("; ")}.`, prize, c.plan ? `What you were intending: ${c.plan}` : null,
+      `Radio, most recent last:\n${st.radio.slice(-8).map(l => `${l.who === "you" ? "PLANNER" : whoName(st, l.who)}: ${l.text}`).join("\n") || "(silence)"}`,
+      msg ? `The planner has just said: "${txt(msg, 400)}"` : "The planner has said nothing new this beat.", "Decide what you do this beat."].filter(Boolean).join("\n");
+  }
+  function persona(st, i){
+    const c = st.crew[i], d = st.dress, m = st.m;
+    return [`You are playing ${d.crew[i].name}, the ${ROLES[i].title} on a three-person crew robbing ${d.venue} tonight. This is a light caper story. The planner is in a van outside with the blueprint, talking to all three of you by radio.`,
+      `How you talk: ${d.crew[i].manner}.`, `Your temperament: ${TRAITS[c.trait]}`,
+      `What you are good at: you can ${ROLES[i].can}. Anyone can try anything, but outside their own trade they usually fail, and failures make noise.`,
+      `The job: get ${d.prize} out of the Vault and back to the van. The Vault opens only from the Antechamber, through a keypad door.`,
+      `The blueprint (every door in the building):\n${m.doors.map(dr => `- ${m.rooms[dr.a].name} / ${m.rooms[dr.b].name}`).join("\n")}\nYou came in through the Loading Dock; the van is outside it.`,
+      `Each beat you do ONE thing:\n- "go": move one room toward the place named in "where" (a room name, or "the van" to leave the building; you can only leave from the Loading Dock). You stop at a closed door.\n- "pick": pick the locked door on the way to "where".\n- "hack": hack the keypad door on the way to "where", or with "where": "here" in the Security Office, kill the cameras.\n- "distract": keep the guard in the room "where" busy for a few beats.\n- "grab": take what is worth taking in your room.\n- "hide": stay out of sight this beat.\n- "wait": do nothing.`,
+      `Being in a room with a guard gets you seen unless you are hiding or the guard is distracted; seen twice running, you are caught. Hiding before a guard walks in nearly always works; hiding once you have been seen often does not. Guards stay on their rounds and move one room every beat or two. Walking into a room with a live camera adds heat.`,
+      `Answer with JSON: "say" is what you say on the radio this beat, in character, under 25 words (may be empty); "do" and "where" are your action; "plan" is a note to yourself, under 20 words, of what you intend over the next few beats. You know only what you are shown. Follow your temperament even when it is inconvenient.`].join("\n\n");
+  }
+  const actSchema = st => ({type: "object", properties: {say: {type: "string"}, do: {type: "string", enum: DOS}, where: {type: "string", enum: [...st.m.rooms.map(r => r.name), "here", "the van"]}, plan: {type: "string"}}, required: ["say", "do", "where", "plan"]});
+  function cleanAct(raw, st){
+    raw = raw && typeof raw === "object" ? raw : {};
+    const w = String(raw.where ?? "here"), id = w === "the van" ? VAN : st.m.rooms.findIndex(r => r.name === w);
+    return {say: txt(raw.say, 180), do: DOS.includes(raw.do) ? raw.do : "wait", where: id === -1 ? HERE : id, plan: txt(raw.plan, 140)};
+  }
+  /* A crew member with no model behind them: does what the words say, the simple way. Used for previews and in tests. */
+  function plainAct(st, i, msg){
+    const c = st.crew[i], m = st.m, t = " " + String(msg || "").toLowerCase() + " ", names = st.dress.crew.map(x => x.name.toLowerCase());
+    const mine = !msg ? false : t.includes(names[i]) || /\b(everyone|all of you|team|crew|all)\b/.test(t) || !names.some(n => t.includes(n));
+    let part = t; if (mine && t.includes(names[i])){ const at = t.indexOf(names[i]); let end = t.length; for (const n of names) if (n !== names[i]){ const k = t.indexOf(n, at + 1); if (k > at && k < end) end = k; } part = t.slice(at, end); }
+    if (mine){
+      const dest = /\b(get out|leave|exit|the van|come out|abort)\b/.test(part) ? VAN : (m.rooms.find(r => part.includes(r.name.toLowerCase())) || {id: null}).id;
+      c.goal = /\b(wait|hold|stay)\b/.test(part) && dest == null ? null : dest != null ? dest : c.goal;
+      c.verb = /\bhide\b/.test(part) ? "hide" : /\bdistract\b/.test(part) ? "distract" : /\b(grab|take)\b/.test(part) ? "grab" : /\bhack\b/.test(part) ? "hack" : /\b(wait|hold|stay)\b/.test(part) ? "wait" : null;
+    }
+    const act = (d, where = HERE) => ({say: "", do: d, where, plan: c.goal != null ? "heading for " + room(st, c.goal) : ""});
+    if (c.verb === "hide"){ c.verb = null; return act("hide"); }
+    if (c.verb === "wait"){ c.verb = null; return act("wait"); }
+    if (c.verb === "distract"){ const g = seenFrom(st, c.at).find(g => !st.guards[g].frozen); if (g != null){ c.verb = null; return act("distract", st.guards[g].at); } }
+    if (m.rooms[c.at].loot && (c.verb === "grab" || c.goal === c.at)){ c.verb = null; return act("grab"); }
+    if (c.verb === "hack" && c.at === m.sec && st.cams){ c.verb = null; return act("hack", HERE); }
+    if (c.goal == null || c.goal === c.at) return act("wait");
+    const target = c.goal === VAN ? (c.at === m.entry ? VAN : m.entry) : c.goal; if (target === VAN) return act("go", VAN);
+    const p = path(m, c.at, target, true), d = doorOf(m, c.at, p[1]);
+    return d.open ? act("go", c.goal) : act(d.type === "lock" ? "pick" : "hack", c.goal);
+  }
+
+  /* One beat: everyone acts, then the guards move, then anyone standing where a guard can see them is seen. */
+  function step(st, acts){
+    const r = rng(st.seed * 131 + st.tick * 977), m = st.m, ev = [], say = (t, kind) => ev.push({t, kind: kind || "sys"});
+    st.tick++;
+    const one = (c, i) => {
+      if (c.status !== "in") return; c.hiding = false;
+      const a = acts[i] || {do: "wait", where: HERE, say: "", plan: c.plan}, me = whoName(st, i), spec = k => ODDS[k][ROLES[i].best === k ? 0 : 1];
+      c.plan = a.plan || c.plan; if (a.say) st.radio.push({who: i, text: a.say});
+      const toward = () => { if (a.where === VAN) return c.at === m.entry ? null : path(m, c.at, m.entry, true)[1]; if (a.where === HERE || a.where === c.at) return null; return path(m, c.at, a.where, true)[1] ?? null; };
+      const closed = kind => { const nx = toward(); let d = nx != null ? doorOf(m, c.at, nx) : null; if (!d || d.open || d.type !== kind) d = nbrs(m, c.at).map(n => n.door).find(x => !x.open && x.type === kind) || null; return d; };
+      if (a.do === "go"){
+        if (a.where === VAN && c.at === m.entry){ c.status = "out"; c.last = "You are out, in the van."; say(`${me} is out${c.has.length ? " with " + c.has.map(l => l === "prize" ? st.dress.prize : st.dress.extra).join(" and ") : ""}.`, "good"); return; }
+        const nx = toward(); if (nx == null){ c.last = "You stayed where you were: you are already there."; return; }
+        const d = doorOf(m, c.at, nx);
+        if (!d.open){ c.last = `You could not go on: the door to ${m.rooms[nx].name} is ${d.type === "lock" ? "locked and needs picking" : "a keypad door and needs hacking"}.`; say(`${me} is stopped at the ${d.type === "lock" ? "locked" : "keypad"} door to ${m.rooms[nx].name}.`); return; }
+        c.at = nx; c.entered = st.tick; c.last = `You moved into ${m.rooms[nx].name}.`; say(`${me} moves into ${m.rooms[nx].name}.`); return;
+      }
+      if (a.do === "pick" || a.do === "hack"){
+        if (a.do === "hack" && c.at === m.sec && st.cams && (a.where === HERE || a.where === c.at || !closed("keypad"))){
+          if (r() < spec("hack")){ st.cams = false; c.last = "You killed the cameras. Every guard now shows on the feed."; say(`${me} kills the cameras. The crew can now see every guard.`, "good"); } else { c.last = "The camera console locked you out this time. Try again."; say(`${me} fails to get into the camera console.`); if (r() < 0.25){ st.heat++; say("The console chirped. Heat +1.", "bad"); } }
+          return;
+        }
+        const kind = a.do === "pick" ? "lock" : "keypad", d = closed(kind);
+        if (!d){ c.last = `There is nothing here to ${a.do}.`; say(`${me} finds nothing to ${a.do} here.`); return; }
+        const other = m.rooms[d.a === c.at ? d.b : d.a].name;
+        if (r() < spec(a.do)){ d.open = true; c.last = `You opened the door to ${other}.`; say(`${me} opens the door to ${other}.`, "good"); }
+        else { c.last = `You failed to open the door to ${other}. It is still shut.`; say(`${me} fails on the door to ${other}.`); if (r() < 0.25){ st.heat++; say("That made a noise. Heat +1.", "bad"); } }
+        return;
+      }
+      if (a.do === "distract"){
+        const gi = st.guards.findIndex(g => !g.frozen && (g.at === (a.where === HERE ? c.at : a.where) || g.at === c.at) && (g.at === c.at || doorOf(m, c.at, g.at)?.open));
+        if (gi < 0){ c.last = "There was no guard within reach to distract."; return; }
+        if (r() < spec("distract")){ st.guards[gi].frozen = 4; c.last = "The guard is listening to you and standing still. It will not last long."; say(`${me} has the guard in ${m.rooms[st.guards[gi].at].name} talking. That guard sees nothing for a few beats.`, "good"); }
+        else { c.last = "The guard did not buy it."; st.heat += 2; c.spotted = true; c.marked = st.tick; say(`${me} tries to talk to the guard and is not believed. Heat +2.`, "bad"); }
+        return;
+      }
+      if (a.do === "grab"){ const rm = m.rooms[c.at]; if (!rm.loot){ c.last = "There was nothing here worth taking."; return; } c.has.push(rm.loot); say(`${me} takes ${rm.loot === "prize" ? st.dress.prize : st.dress.extra}.`, "good"); c.last = `You took ${rm.loot === "prize" ? st.dress.prize : st.dress.extra}.`; rm.loot = null; return; }
+      if (a.do === "hide"){ c.hiding = true; c.last = "You kept out of sight."; return; }
+      c.last = "You waited.";
+    };
+    /* The same action with the same result as last beat is counted, so the next view can say so: a model left alone
+       will try a door, or reach for a prize that is no longer there, beat after beat. */
+    st.crew.forEach((c, i) => { const was = c.last, a = acts[i]; one(c, i); if (c.status === "in") c.stuck = a && a.do !== "hide" && a.do !== "wait" && c.last === was ? (c.stuck || 0) + 1 : 0; });
+    for (const g of st.guards){ if (g.frozen > 0){ g.frozen--; continue; } if (g.route.length < 2 || !(st.heat >= 4 || st.tick % 2 === 0)) continue; if (g.i + g.dir < 0 || g.i + g.dir >= g.route.length) g.dir = -g.dir; g.i += g.dir; g.at = g.route[g.i]; }
+    st.crew.forEach((c, i) => {
+      if (c.status !== "in" || c.marked === st.tick) return;                       // already seen this beat (a distraction that failed)
+      const seen = st.guards.some(g => !g.frozen && g.at === c.at) && !(c.hiding && r() < (c.spotted ? 0.6 : 0.9));   // hiding before a guard arrives works far better than diving for cover in front of one
+      if (!seen){ c.spotted = false; return; }
+      if (c.spotted){ c.status = "caught"; st.heat += 2; c.last = "You were caught."; if (c.has.length){ m.rooms[c.at].loot = c.has.includes("prize") ? "prize" : m.rooms[c.at].loot; } say(`${whoName(st, i)} has been caught in ${m.rooms[c.at].name}. Heat +2.`, "bad"); return; }
+      c.spotted = true; c.marked = st.tick; st.heat++; c.last = `A guard in ${m.rooms[c.at].name} saw you. If you are still in sight next beat you will be caught.`; say(`${whoName(st, i)} has been seen in ${m.rooms[c.at].name}! Heat +1. Out of sight next beat, or caught.`, "bad");
+    });
+    if (st.cams && st.crew.some(c => c.status === "in" && c.entered === st.tick && m.rooms[c.at].cam)){ st.heat++; say("Someone walked into a live camera's frame. Heat +1.", "bad"); }
+    if (st.alarm != null){ st.alarm--; if (st.alarm <= 0){ st.crew.forEach(c => { if (c.status === "in") c.status = "caught"; }); say("The police are in the building. Anyone still inside is taken.", "bad"); } }
+    else if (st.heat >= ALARM_AT){ st.alarm = POLICE; say(`THE ALARM. Police in ${POLICE} beats. Everybody out.`, "bad"); }
+    if (st.tick >= MAXT && st.crew.some(c => c.status === "in")){ st.crew.forEach(c => { if (c.status === "in") c.status = "caught"; }); say("The morning shift arrives. Anyone still inside is found.", "bad"); }
+    if (!st.crew.some(c => c.status === "in")) finish(st);
+    return ev;
+  }
+  function finish(st){
+    const out = st.crew.filter(c => c.status === "out"), prize = out.some(c => c.has.includes("prize")), extra = out.reduce((a, c) => a + c.has.filter(l => l === "extra").length, 0);
+    const score = Math.max(0, (prize ? 300 : 0) + extra * 60 + out.length * 40 - st.heat * 10 - st.tick);
+    st.over = {won: prize, prize, extra, out: out.length, caught: st.crew.filter(c => c.status === "caught").length, score, clean: prize && out.length === 3 && st.alarm == null};
+  }
+  const endPrompt = st => `A caper story. Tonight a crew robbed ${st.dress.venue}, after ${st.dress.prize}.\nThe crew: ${st.crew.map((c, i) => `${whoName(st, i)} (${ROLES[i].title}; ${c.trait}; ${c.status === "out" ? "got out" + (c.has.length ? " carrying " + c.has.map(l => l === "prize" ? st.dress.prize : st.dress.extra).join(" and ") : " empty-handed") : "was caught"})`).join("; ")}.\nThe alarm ${st.alarm != null ? "went off" : "never rang"}. It took ${st.tick} beats.\nThe radio, as it happened:\n${st.radio.slice(-40).map(l => `${l.who === "you" ? "PLANNER" : whoName(st, l.who)}: ${l.text}`).join("\n")}\n\nWrite the scene in the van afterwards (or in the holding cell, for anyone caught), 120 to 180 words, wry, in the past tense. Use what was actually said on the radio. No moral.`;
+  return {W, H, N, HERE, VAN, MAXT, ALARM_AT, ROLES, TRAITS, DOS, build, path, doorOf, nbrs, fallbackDress, DRESS_SCHEMA, dressPrompt, checkDress, pickTraits, newJob, room, whoName, seenFrom, known, view, persona, actSchema, cleanAct, plainAct, step, finish, endPrompt, txt};
+})();
+if (typeof module !== "undefined") module.exports = Core;
+</script>
+
+<script id="ui">
+(async () => {
+  const $ = s => document.querySelector(s), el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const svg = (tag, attrs = {}, text) => { const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); if (text != null) e.textContent = text; return e; };
+  if (!window.igloo && !window.cartridge) await new Promise(r => { const s = document.createElement("script"); s.src = "http://127.0.0.1:7717/sdk/igloo.js"; s.onload = s.onerror = r; document.head.append(s); });
+  const ai = window.igloo || window.cartridge || null;
+  let info = {}; try { info = (await ai?.info?.()) || {}; } catch {}
+  const noModel = !ai || info.demo === true, COL = ["#5ce0c6", "#ffb454", "#c79bff"];
+  let st = null, busy = false;
+  const log = (cls, text, who) => { const p = el("p", "ln " + cls); if (who != null){ const b = el("b", "", who + ": "); if (typeof cls === "string" && cls.startsWith("c")) b.style.color = COL[+cls[1]]; p.append(b); } p.append(text); $("#log").append(p); $("#log").scrollTop = 1e9; };
+  const save = () => { try { ai?.save?.("job", st); } catch {} };
+
+  async function begin(saved){
+    $("#begin").disabled = $("#resume").disabled = true;
+    if (saved) st = saved;
+    else {
+      const seed = (Math.random() * 2 ** 31) | 0; let dress = null;
+      if (!noModel) try { $("#steps").textContent = "Casing the building and calling in three specialists…"; dress = Core.checkDress(await ai.json([{role: "system", content: "You invent details for a caper game. Answer with JSON only."}, {role: "user", content: Core.dressPrompt(Core.pickTraits(seed))}], Core.DRESS_SCHEMA, {temperature: 1, max_tokens: 300, reasoning_effort: "none"})); } catch {}
+      st = Core.newJob(seed, dress || Core.fallbackDress());
+    }
+    $("#veil").hidden = true; $("#begin").disabled = $("#resume").disabled = false; $("#steps").textContent = ""; $("#log").textContent = "";
+    $("#brief").textContent = `Tonight: ${st.dress.venue}. The prize is ${st.dress.prize}, in the Vault. There is also ${st.dress.extra} somewhere inside, if anyone can be trusted near it. Your crew: ${st.dress.crew.map((c, i) => `${c.name}, ${Core.ROLES[i].title}`).join("; ")}.`;
+    log("sys", `All three are at the Loading Dock. The Vault opens only from the Antechamber. You know the guards' rounds but not where they are on them. Say the word.`);
+    st.radio.slice(-12).forEach(l => l.who === "you" ? log("you", l.text, "You") : log("c" + l.who, l.text, Core.whoName(st, l.who)));
+    if (st.over) showEnd(true); render();
+  }
+  function render(){
+    const m = st.m, over = !!st.over;
+    $("#sJob").textContent = st.dress.venue; $("#sTick").textContent = `beat ${st.tick} of ${Core.MAXT}`; $("#sAlarm").textContent = st.alarm != null && !over ? `POLICE IN ${st.alarm}` : ""; $("#sAlarm").style.color = "var(--bad)";
+    const h = $("#heat"); h.textContent = ""; for (let i = 0; i < Core.ALARM_AT; i++) h.append(el("i", i < st.heat ? (st.heat >= 4 ? "hot" : "on") : ""));
+    const C = $("#crew"); C.textContent = "";
+    st.crew.forEach((c, i) => { const d = el("div", "cr " + c.status); d.style.borderLeftColor = COL[i]; d.append(el("b", "", st.dress.crew[i].name), el("span", "f", `${Core.ROLES[i].title} · ${c.status === "in" ? Core.room(st, c.at) : c.status === "out" ? "in the van" : "caught"}${c.has.length ? " · carrying " + c.has.length : ""}`)); if (c.plan && c.status === "in") d.append(el("div", "l", "Intends: " + c.plan)); if (c.spotted && c.status === "in"){ const w = el("div", "l", "SEEN. Must get out of sight."); w.style.color = "var(--bad)"; d.append(w); } C.append(d); });
+    // the blueprint
+    const RW = 170, RH = 100, G = 16, X = i => G + (i % Core.W) * (RW + G), Y = i => G + Math.floor(i / Core.W) * (RH + G), s = svg("svg", {viewBox: `0 0 ${G + Core.W * (RW + G)} ${G + Core.H * (RH + G)}`, role: "img", "aria-label": "Blueprint of the building"});
+    const routeRooms = new Set(st.guards.flatMap(g => g.route)), seen = Core.known(st);
+    m.rooms.forEach(r => { s.append(svg("rect", {x: X(r.id), y: Y(r.id), width: RW, height: RH, rx: 8, class: "room" + (routeRooms.has(r.id) ? " route" : "")})); s.append(svg("text", {x: X(r.id) + 9, y: Y(r.id) + 18, class: "rname"}, r.name));
+      const sub = [r.id === m.entry ? "van outside" : null, routeRooms.has(r.id) ? "░ guard round" : null, r.cam ? (st.cams ? "◉ camera" : "◌ camera off") : null, r.loot ? "◆ " + (r.loot === "prize" ? "the prize" : "valuables") : null].filter(Boolean); sub.forEach((t, k) => s.append(svg("text", {x: X(r.id) + 9, y: Y(r.id) + 34 + k * 13, class: "rsub"}, t))); });
+    m.doors.forEach(d => { const horiz = Math.abs(d.a - d.b) === 1, a = Math.min(d.a, d.b), cx = horiz ? X(a) + RW + G / 2 : X(a) + RW / 2, cy = horiz ? Y(a) + RH / 2 : Y(a) + RH + G / 2, col = d.open ? "#3ccf7a" : d.type === "lock" ? "#ffb454" : "#5aa8ff";
+      s.append(svg("line", horiz ? {x1: cx, y1: cy - 15, x2: cx, y2: cy + 15, class: "door", stroke: col} : {x1: cx - 15, y1: cy, x2: cx + 15, y2: cy, class: "door", stroke: col})); if (!d.open) s.append(svg("text", {x: cx, y: cy, class: "dlab"}, d.type === "lock" ? "L" : "K")); });
+    st.crew.forEach((c, i) => { if (c.status !== "in") return; const g = svg("g", {class: "tok"}), cx = X(c.at) + 28 + i * 34, cy = Y(c.at) + RH - 22; g.append(svg("circle", {cx, cy, r: 13, fill: COL[i], stroke: c.spotted ? "#ff5d6c" : "none", "stroke-width": 3, opacity: c.hiding ? 0.5 : 1}), svg("text", {x: cx, y: cy}, st.dress.crew[i].name[0].toUpperCase())); s.append(g); });
+    st.guards.forEach((g, i) => { if (!seen.has(i) && !over) return; const cx = X(g.at) + RW - 22 - i * 26, cy = Y(g.at) + RH - 22; s.append(svg("path", {d: `M${cx} ${cy - 12} L${cx + 11} ${cy + 9} L${cx - 11} ${cy + 9} Z`, fill: g.frozen ? "#7a4a50" : "#ff5d6c"})); });
+    $("#map").replaceChildren(s);
+    $("#q").disabled = $("#send").disabled = $("#hold").disabled = busy || over;
+    $("#q").placeholder = over ? "The job is over." : busy ? "They're moving…" : `Talk to ${st.dress.crew.map(c => c.name).join(", ")}. One message is one beat.`;
+  }
+  /* One beat. Each crew member sees only their own view and answers before anything moves, so nobody's answer can
+     depend on another's. On the desktop app the three requests are sent together and the app answers them in turn; a
+     model in the browser is asked one at a time. A beat is a reflex, not a plan, so each is asked to answer straight
+     away (reasoning_effort "none"): about a second each on a Studio model, where thinking first cost 4 to 13. */
+  const atOnce = info.provider === "local" || info.provider === "desktop";
+  async function beat(msg){
+    if (busy || st.over) return; busy = true; render();
+    try {
+      msg = Core.txt(msg, 400); if (msg){ st.radio.push({who: "you", text: msg}); log("you", msg, "You"); $("#q").value = ""; }
+      const one = async i => {
+        if (st.crew[i].status !== "in") return null;
+        let a = null;
+        if (!noModel) try { a = Core.cleanAct(await ai.json([{role: "system", content: Core.persona(st, i)}, {role: "user", content: Core.view(st, i, msg)}], Core.actSchema(st), {temperature: 0.7, max_tokens: 160, reasoning_effort: "none"}), st); } catch {}
+        return a || Core.plainAct(st, i, msg);
+      };
+      let acts = [];
+      if (atOnce) acts = await Promise.all([0, 1, 2].map(one)); else for (let i = 0; i < 3; i++) acts.push(await one(i));
+      acts.forEach((a, i) => { if (a && a.say) log("c" + i, a.say, Core.whoName(st, i)); });
+      for (const e of Core.step(st, acts)) log(e.kind, e.t);
+      if (st.over) await showEnd(false);
+    } finally { busy = false; render(); save(); if (!st.over) $("#q").focus(); }
+  }
+  async function showEnd(replay){
+    const o = st.over; render();
+    log(o.won ? "good" : "bad", o.won ? `${st.dress.prize} is in the van. ${o.out} of 3 made it out${o.extra ? ", with a little extra" : ""}. Score ${o.score}.` : `No prize. ${o.out} of 3 made it out. Score ${o.score}.`);
+    if (replay) return;
+    if (!noModel) try { const p = el("p", "ln"); $("#log").append(p); let t = ""; for await (const piece of ai.stream([{role: "system", content: "You write short, wry caper fiction. Use only what you are given."}, {role: "user", content: Core.endPrompt(st)}], {temperature: 0.9, max_tokens: 420})){ t += piece; p.textContent = t; $("#log").scrollTop = 1e9; } } catch {}
+    try { await ai?.postScore?.(o.score); if (o.won){ await ai?.unlockMedal?.("prize", {name: "In the Van", desc: "Get the prize out.", points: 25}); if (o.clean) await ai?.unlockMedal?.("ghosts", {name: "Ghosts", desc: "The prize, all three out, and the alarm never rings.", points: 100}); if (o.extra) await ai?.unlockMedal?.("extra", {name: "While We're Here", desc: "Get the prize and something extra.", points: 25}); } } catch {}
+  }
+  $("#bar").onsubmit = e => { e.preventDefault(); const v = $("#q").value.trim(); if (v) beat(v); };
+  $("#hold").onclick = () => beat("");
+  $("#begin").onclick = () => begin(); $("#begin").disabled = false;   // off in the markup until this line: a press before the game has found its model did nothing $("#again").onclick = () => { if (!busy) $("#veil").hidden = false; };
+  try { const old = await ai?.load?.("job"); if (old && old.v === 1 && !old.over){ $("#resume").hidden = false; $("#resume").onclick = () => begin(old); } } catch {}
+  if (noModel) $("#steps").textContent = ai ? "Preview: no model is running, so the crew follow your words literally and say nothing." : "Igloo isn't running, so the crew follow your words literally and say nothing.";
+})();
+</script>
+</body>
+</html>

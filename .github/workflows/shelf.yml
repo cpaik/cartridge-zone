@@ -42,7 +42,7 @@ jobs:
         env:
           ITEM: ${{ steps.shelf.outputs.id }}
         run: |
-          git config user.name "cartridge-zone-shelf"
+          git config user.name "igloo-shelf"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add community
           git commit -m "Shelf: publish $ITEM"

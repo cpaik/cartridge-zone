@@ -7,7 +7,10 @@ const gameUsesCdn = html => CDN_RE.test(String(html || ""));
 
 /* Runs inside the game's frame. Answers fetch() calls to the OpenAI API path from the player's in-browser model. */
 const SHIM = `(() => {
-  const BASE = [/^https?:\\/\\/api\\.openai\\.com\\/v1\\//, /^https?:\\/\\/cartridge\\.local\\/v1\\//, /^\\/?v1\\//];
+  // No peer connections from a game: they are a way out to the network that the frame's policy does not cover. (Best effort;
+  // a browser gives a page no switch that turns WebRTC off for good.)
+  for (const k of ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel", "WebTransport"]) try { Object.defineProperty(window, k, {value:undefined, writable:false, configurable:false}); } catch (e) {}
+  const BASE = [/^https?:\\/\\/api\\.openai\\.com\\/v1\\//, /^https?:\\/\\/(igloo|cartridge)\\.local\\/v1\\//, /^\\/?v1\\//];
   const pending = new Map(); let n = 0;
   addEventListener("message", e => { if (e.source !== parent) return; const m = e.data; if (!m || m.cz !== 1 || !pending.has(m.id)) return; pending.get(m.id)(m); });
   const call = (path, body, onChunk, signal) => {
@@ -43,7 +46,7 @@ const SHIM = `(() => {
     try { return json(await call("chat", body, null, init.signal)); } catch (e) { return json({error:{message:e.message}}, e.status || 500); }
   };
   const api = {
-    baseURL: "https://cartridge.local/v1",
+    baseURL: "https://igloo.local/v1",
     async chat(messages, opts = {}){ const {signal, ...rest} = opts; const r = await fetch("/v1/chat/completions", {method:"POST", signal, body:JSON.stringify({messages, ...rest})}); const j = await r.json(); if (j.error) throw new Error(j.error.message); return j.choices[0].message.content; },
     async json(messages, schema, opts = {}){
       const {signal, ...rest} = opts;
@@ -73,27 +76,22 @@ const SHIM = `(() => {
     unlockMedal: (id, info = {}) => call("medal", {id, ...info}),
     postScore: (value, board = "default") => call("score", {value, board}),
     save: (slot, data) => call("save", {slot, data}),
-    load: slot => call("load", {slot})
+    load: slot => call("load", {slot}),
+    speak: (text, opts = {}) => call("speak", {text, ...opts}),
+    voices: () => call("voices")
   };
-  Object.defineProperty(window, "cartridge", {value:Object.freeze(api), writable:false, configurable:false});
+  const frozen = Object.freeze(api);
+  for (const name of ["igloo", "cartridge"]) Object.defineProperty(window, name, {value:frozen, writable:false, configurable:false});   // "cartridge" is the older name; carts already published use it
 })();`;
 
-/* Inject CSP + SHIM before any script or comment can execute or confuse tag matching. */
+/* The game's policy and the shim go first in the document, in a <head> of our own, whatever the game's markup looks like.
+   (Looking for the game's own <head> to put them in is how a "<header>" once got the policy placed where browsers ignore it.)
+   The parser folds the game's own <html>/<head> tags into ours. */
 function gameDoc(html, opts = {}){
   const raw = String(html || "");
   const csp = (opts.strict ?? !gameUsesCdn(raw)) ? GAME_CSP_STRICT : GAME_CSP_CDN;
   const head = `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><script>${SHIM}<\/script>`;
-  // Strip any leading DOCTYPE so we always place CSP + SHIM first in the document stream
-  const cleaned = raw.replace(/^\s*<!doctype[^>]*>/i, "");
-  // If <head> appears before any <script> and outside comments, insert inside <head>; otherwise prepend directly
-  const noComments = cleaned.replace(/<!--[\s\S]*?-->/g, m => " ".repeat(m.length));
-  const headM = /<head[^>]*>/i.exec(noComments);
-  const scriptM = /<script\b/i.exec(noComments);
-  if (headM && (!scriptM || headM.index < scriptM.index)){
-    const at = headM.index + headM[0].length;
-    return "<!DOCTYPE html>" + cleaned.slice(0, at) + head + cleaned.slice(at);
-  }
-  return "<!DOCTYPE html><head>" + head + "</head>" + cleaned;
+  return "<!DOCTYPE html><html><head>" + head + "</head>" + raw.replace(/^\s*<!doctype[^>]*>/i, "");
 }
 
 /* ---------- storage: uploads live in this browser (IndexedDB) ---------- */
@@ -110,10 +108,15 @@ const refreshGames = async () => { MY_GAMES = await GDB.all(); MY_GAMES.sort((a,
 const allGames = () => [...BUNDLED_GAMES.map(g => ({...g, bundled:true})), ...COMMUNITY_GAMES, ...MY_GAMES];
 
 /* ---------- the bridge: parent side ---------- */
-const BR = {frame:null, game:null, q:Promise.resolve(), running:null, calls:0, tokens:0, waiters:[], session:0, log:[]};
+const BR = {frame:null, game:null, live:0, queue:[], running:new Set(), calls:0, tokens:0, waiters:[], session:0, log:[]};
+/* How many of a game's requests are out at once. A model in the page takes one at a time. The desktop app keeps its own
+   queue and answers in order, so a few can be handed to it together. */
+const bridgeLanes = () => !MOCK && S.loaded === "local" && ST.on ? 3 : 1;
+function bridgeTake(){ return new Promise(r => { const go = () => { BR.live++; r(); }; BR.live < bridgeLanes() ? go() : BR.queue.push(go); }); }
+function bridgeGive(){ BR.live = Math.max(0, BR.live - 1); const next = BR.queue.shift(); if (next) next(); }
 function stopGame(){
   BR.session++;
-  if (BR.running != null){ try { S.engine?.interruptGenerate(); } catch {} BR.running = null; }
+  if (BR.running.size){ try { S.engine?.interruptGenerate(); } catch {} BR.running.clear(); }
   BR.waiters.splice(0).forEach(r => r(false));
   if (BR.frame){ BR.frame.remove(); BR.frame = null; }
   showGameGate(false);
@@ -123,29 +126,37 @@ function waitRuntime(sess){
   showGameGate(true);
   return new Promise(r => BR.waiters.push(ok => r(ok !== false && sess === BR.session)));
 }
-function runtimeReady(){ showGameGate(false); BR.waiters.splice(0).forEach(r => r(true)); }
+function runtimeReady(){ showGameGate(false); BR.waiters.splice(0).forEach(r => r(true)); renderTierWarn(); }
 function showGameGate(on){
   const g = $("#gGate"); if (!g) return; g.hidden = !on;
   if (on){
-    const k = DB.rt, isLoc = !!RT[k]?.local;
-    $("#gGateTxt").textContent = isLoc ? `This game will talk to your local server (${DB.local.url}).` : S.gpu ? `This game runs on the ${RT[k].name} runtime: ${RT[k].model}, ${gbOf(k)} GB, downloaded once and cached.` : "This browser doesn't support WebGPU. Connect a local Ollama / LM Studio server instead.";
+    const k = DB.rt, isLoc = isLocalRt(k);
+    $("#gGateTxt").textContent = isLoc ? (ST.on ? stationGateText() : `This game will talk to your local server (${DB.local.url}).`) : S.gpu ? `This game runs on the ${RT[k].name} runtime: ${RT[k].model}, ${gbOf(k)} GB, downloaded once and cached.` : "This browser doesn't support WebGPU. Connect a local Ollama / LM Studio server instead.";
     $("#gGateBtn").hidden = !canUseRt(k);
-    $("#gGateBtn").textContent = isLoc ? "Connect local server" : S.cached[k] ? "Start runtime" : "Install and play";
+    $("#gGateBtn").textContent = isLoc ? (ST.on ? "Start playing" : "Connect local server") : isCached(k) ? "Start runtime" : "Install and play";
   }
 }
-function cleanChat(b){
+/* What is answering right now: its tier, and for a model in the desktop app the context window it was started with. */
+const liveStationModel = () => S.loaded === "local" && ST.on ? ST.models.find(m => m.key === ST.status?.running?.key) || null : null;
+const liveTier = () => !S.loaded ? null : S.loaded !== "local" ? S.loaded : liveStationModel()?.tier || "tower";
+const liveBudget = () => gameBudget(liveStationModel()?.ctx || 0);
+const tierRank = t => GAME_RUNTIMES.indexOf(t);
+function cleanChat(b, B = liveBudget()){
   if (!b || !Array.isArray(b.messages) || !b.messages.length) throw {status:400, message:"messages must be a non-empty array"};
   const text = c => typeof c === "string" ? c : Array.isArray(c) ? c.map(p => typeof p === "string" ? p : p?.text || "").join("\n") : String(c ?? "");
-  let msgs = b.messages.slice(-48).map(m => ({role:["system","user","assistant","developer"].includes(m?.role) ? (m.role === "developer" ? "system" : m.role) : "user", content:text(m?.content).slice(0, 12000)})).filter(m => m.content);
-  const sys = msgs.filter(m => m.role === "system").map(m => m.content).join("\n\n"); msgs = msgs.filter(m => m.role !== "system");
-  while (msgs.reduce((a, m) => a + m.content.length, 0) + sys.length > 14000 && msgs.length > 1) msgs.shift();
+  let msgs = b.messages.slice(-B.msgs).map(m => ({role:["system","user","assistant","developer"].includes(m?.role) ? (m.role === "developer" ? "system" : m.role) : "user", content:text(m?.content).slice(0, B.chars)})).filter(m => m.content);
+  const sys = msgs.filter(m => m.role === "system").map(m => m.content).join("\n\n").slice(0, B.sys); msgs = msgs.filter(m => m.role !== "system");
+  while (msgs.reduce((a, m) => a + m.content.length, 0) + sys.length > B.chars && msgs.length > 1) msgs.shift();
   if (!msgs.length || msgs.at(-1).role !== "user") throw {status:400, message:"The last message must be from the user."};
-  if (sys) msgs.unshift({role:"system", content:sys.slice(0, 8000)});
+  if (msgs.length === 1 && msgs[0].content.length + sys.length > B.chars) msgs[0].content = msgs[0].content.slice(-Math.max(2000, B.chars - sys.length));
+  if (sys) msgs.unshift({role:"system", content:sys});
   const n = (v, a, z, d) => Number.isFinite(+v) ? clamp(+v, a, z) : d;
-  const req = {messages:msgs, temperature:n(b.temperature, 0, 2, 0.7), top_p:n(b.top_p, 0.01, 1, 1), max_tokens:Math.round(n(b.max_tokens ?? b.max_completion_tokens, 1, 1024, 512)),
+  const req = {messages:msgs, temperature:n(b.temperature, 0, 2, 0.7), top_p:n(b.top_p, 0.01, 1, 1), max_tokens:Math.round(n(b.max_tokens ?? b.max_completion_tokens, 1, B.out, 512)),
     presence_penalty:n(b.presence_penalty, -2, 2, 0), frequency_penalty:n(b.frequency_penalty, -2, 2, 0)};
   if (b.stop) req.stop = (Array.isArray(b.stop) ? b.stop : [b.stop]).slice(0, 4).map(String);
   if (b.seed != null && Number.isFinite(+b.seed)) req.seed = +b.seed;
+  // how hard a reasoning model should think about this one request; only the desktop app's engine knows the word
+  if (S.loaded === "local" && ST.on && ["none", "minimal", "low", "medium", "high"].includes(b.reasoning_effort)) req.reasoning_effort = b.reasoning_effort;
   const rf = b.response_format;
   if (rf && (rf.type === "json_object" || rf.type === "json_schema")){ const schema = rf.schema || rf.json_schema?.schema; req.response_format = {type:"json_object", ...(schema ? {schema:typeof schema === "string" ? schema : JSON.stringify(schema)} : {})}; }
   if (b.stream){ req.stream = true; req.stream_options = {include_usage:true}; }
@@ -181,14 +192,16 @@ function renderInspector(){
   </details>`).join("") : `<p class="small">No model calls yet. Interact with the game to inspect prompts, responses, latency and errors.</p>`;
 }
 async function bridgeHandle(m, reply, sess){
-  if (m.path === "models") return reply("done", {object:"list", data:ORDER.map(k => ({id:k, object:"model", owned_by:"cartridge-zone", model:RT[k].local ? (S.localModel || DB.local.model || RT[k].model) : RT[k].model, ready:S.loaded === k}))});
-  if (m.path === "info") return reply("done", {runtime:S.loaded, model:S.loaded ? (RT[S.loaded].local ? S.localModel : RT[S.loaded].model) : null, provider:MOCK ? "demo" : RT[S.loaded]?.local ? "local" : "webllm", demo:MOCK, recommended:BR.game?.runtime || "pocket", cached:{...S.cached}});
+  if (m.path === "models") return reply("done", {object:"list", data:ORDER.map(k => ({id:k, object:"model", owned_by:"igloo", model:RT[k].model, ready:isRunning(k)}))});
+  if (m.path === "info") return reply("done", {runtime:S.loaded, model:liveModel()?.name || null, provider:MOCK ? "demo" : S.loaded === "local" ? "local" : "webllm", voice:typeof voiceMode === "function" ? voiceMode() : "off", demo:MOCK, tier:MOCK ? null : liveTier(), context:liveStationModel()?.ctx || 0, budget:(B => ({chars:B.chars, maxTokens:B.out}))(liveBudget()), recommended:BR.game?.runtime || "pocket", cached:Object.fromEntries(TIER_ORDER.map(k => [k, isCached(k)]))});
   if (["player", "medal", "score", "save", "load"].includes(m.path)) return reply("done", gameApi(m.path, m.body || {}));
+  if (m.path === "voices") return reply("done", {engine:voiceMode(), voices:VOICE_IDS});
+  if (m.path === "speak"){ const b = m.body || {}; return reply("done", {spoken:await sayLine(String(b.text ?? ""), {character:BR.game?.title, speech:{voice:String(b.voice || ""), speed:clamp(+b.speed || 1, 0.7, 1.3)}})}); }
   if (m.path !== "chat") return reply("error", {status:404, message:"Unknown endpoint"});
   let req; try { req = cleanChat(m.body); } catch (e) { logBridge({path:"chat", ms:0, err:e.message, req:m.body}); return reply("error", e); }
-  BR.q = BR.q.then(async () => {
+  bridgeTake().then(async () => {
     if (sess !== BR.session) return;
-    BR.running = m.id; BR.calls++;
+    BR.running.add(m.id); BR.calls++;
     const t0 = performance.now(); let outTxt = "", outTok = 0;
     try {
       if (!MOCK){ const ok = await waitRuntime(sess); if (!ok || sess !== BR.session) return; }
@@ -199,11 +212,13 @@ async function bridgeHandle(m, reply, sess){
         logBridge({path:"chat", json:!!req.response_format, ms:Math.round(performance.now() - t0), tokens:0, req:req.messages, res:outTxt});
         return reply("done", {id:"cz-" + m.id, object:"chat.completion", created, model, choices:[{index:0, message:{role:"assistant", content:t}, finish_reason:"stop"}], usage:{prompt_tokens:0, completion_tokens:0, total_tokens:0}});
       }
+      Object.assign(req, genExtra(liveModel()));
       if (req.stream){
-        const stream = await S.engine.chat.completions.create(req);
+        const stream = await S.engine.chat.completions.create(req), tf = thinkFilter();
         for await (const ch of stream){
           if (sess !== BR.session){ try { S.engine?.interruptGenerate(); } catch {} return; }
-          const d = ch.choices?.[0]?.delta?.content; if (d) outTxt += d;
+          const c0 = ch.choices?.[0];
+          if (c0?.delta && typeof c0.delta.content === "string"){ const t = tf.push(c0.delta.content) + (c0.finish_reason ? tf.end() : ""); if (!t && !c0.finish_reason && !ch.usage) continue; c0.delta = {...c0.delta, content:t}; outTxt += t; }
           reply("chunk", {...ch, model});
           if (ch.usage){ outTok = ch.usage.completion_tokens || outTok; addTokens(ch.usage.completion_tokens || 0, ch.usage.extra?.decode_tokens_per_s); BR.tokens += ch.usage.completion_tokens || 0; }
         }
@@ -212,6 +227,7 @@ async function bridgeHandle(m, reply, sess){
       }
       const r = await S.engine.chat.completions.create(req);
       if (sess !== BR.session) return;
+      if (r.choices?.[0]?.message && typeof r.choices[0].message.content === "string") r.choices[0].message.content = stripThink(r.choices[0].message.content);
       outTok = r.usage?.completion_tokens || 0; outTxt = r.choices?.[0]?.message?.content || "";
       addTokens(outTok, r.usage?.extra?.decode_tokens_per_s); BR.tokens += outTok;
       logBridge({path:"chat", json:!!req.response_format, ms:Math.round(performance.now() - t0), tokens:outTok, req:req.messages, res:outTxt});
@@ -222,8 +238,8 @@ async function bridgeHandle(m, reply, sess){
       logBridge({path:"chat", stream:!!req.stream, json:!!req.response_format, ms:Math.round(performance.now() - t0), tokens:outTok, req:req.messages, err:String(e?.message || e)});
       reply("error", {status:500, message:String(e?.message || e)});
     }
-    finally { if (BR.running === m.id) BR.running = null; renderGameStats(); }
-  });
+    finally { BR.running.delete(m.id); renderGameStats(); }
+  }).finally(bridgeGive);
 }
 /* The Newgrounds.io-style API: player, medals, scoreboards and save slots, kept per game in this browser. */
 function gameData(id){ return DB.gameData[id] = DB.gameData[id] || {medals:{}, scores:{}, saves:{}}; }
@@ -235,7 +251,7 @@ function gameApi(path, b){
     const id = str(b.id, 24).toLowerCase().replace(/[^a-z0-9-]/g, ""); if (!id) return {error:"A medal needs an id"};
     if (!gd.medals[id] && Object.keys(gd.medals).length >= 30) return {error:"This game has reached its 30-medal limit"};
     const meta = {name:str(b.name || id, 40), desc:str(b.desc, 120), points:[5, 10, 25, 50, 100].includes(+b.points) ? +b.points : 10};
-    gd.medals[id] = meta; const fresh = award(g.id, {id, ...meta}); save(); return {id, unlocked:fresh};
+    gd.medals[id] = meta; const fresh = award(g.id, {id, ...meta}); if (fresh) addCoins(meta.points); save(); return {id, unlocked:fresh};
   }
   if (path === "score"){
     const v = Number(b.value); if (!Number.isFinite(v)) return {error:"Score must be a number"};
@@ -254,10 +270,23 @@ function gameApi(path, b){
 addEventListener("message", e => {
   if (!BR.frame || e.source !== BR.frame.contentWindow) return;
   const m = e.data; if (!m || m.cz !== 1) return;
-  if (m.abort){ if (BR.running === m.abort) try { S.engine?.interruptGenerate(); } catch {} return; }
+  if (m.abort){ if (BR.running.has(m.abort)) try { S.engine?.interruptGenerate(); } catch {} return; }
   const win = e.source, sess = BR.session;
   bridgeHandle(m, (type, data) => { if (sess !== BR.session || !BR.frame) return; try { win.postMessage(type === "error" ? {cz:1, id:m.id, type, error:{status:data.status || 500, message:data.message || String(data)}} : {cz:1, id:m.id, type, data}, "*"); } catch {} }, sess);
 });
+/* A game built for a bigger model than the one running says so, once, and offers the way to get there. */
+function renderTierWarn(){
+  const el = $("#gTierWarn"), g = BR.game; if (!el) return;
+  const want = g?.runtime, have = liveTier();
+  if (!g || MOCK || g._keepTier || !want || tierRank(want) < 0 || (have && tierRank(have) >= tierRank(want)) || (!have && want !== "studio")){ el.hidden = true; return; }
+  const studio = want === "studio", name = studio ? "Studio" : TIERS[want].name;
+  const haveName = have ? (S.loaded === "local" ? LOCAL_MODEL.name : RT[have].model) : "";
+  const inst = studio && ST.on ? ST.models.find(m => m.tier === "studio" && m.installed) : null;
+  el.hidden = false;
+  el.innerHTML = `<span>Built for a <b>${esc(name)}</b> model${studio ? ", which runs in the desktop app" : ""}. ${have ? `${esc(haveName)} is running: expect it to lose the thread.` : "Nothing that size is running here yet."}</span>`
+    + (studio ? (inst && ST.level === "admin" ? `<button type="button" class="go sm" data-gtier="run:${esc(inst.key)}">Switch to ${esc(inst.name)}</button>` : `<a href="#console">${ST.on ? "Get a Studio model" : "Get the desktop app"}</a>`) : `<button type="button" class="go sm" data-gtier="rt:${want}">Switch to ${esc(name)}</button>`)
+    + (have ? `<button type="button" class="ghost sm" data-gtier="keep">Play anyway</button>` : "");
+}
 function renderGameStats(){ const el = $("#gStats"); if (el) el.textContent = `${BR.calls} model ${BR.calls === 1 ? "call" : "calls"} · ${BR.tokens.toLocaleString()} tokens on this device`; }
 
 /* ---------- playing an uploaded game ---------- */
@@ -269,14 +298,14 @@ async function playGame(g){
   $("#gActs").innerHTML = (g.shared ? `<button type="button" class="ok sm" data-savegame>Save to your games</button>` : "") + `<button type="button" class="ghost sm" data-sharegame>Copy play link</button>`;
   $("#gTitle").textContent = g.title; $("#gKick").textContent = `Uploaded game${g.author ? " · by " + g.author : ""}`;
   $("#gInfo").textContent = g.blurb || "";
-  if (g.community && g.issue) $("#gKick").innerHTML = `Community game · by ${esc(g.author)} · <a href="${REPO_URL}/issues/${g.issue}" target="_blank" rel="noopener">submission</a>`;
+  if (g.community && g.issue) $("#gKick").innerHTML = `Community game · by ${esc(g.author)} · <a href="${REPO_URL}/issues/${+g.issue || 0}" target="_blank" rel="noopener">submission</a>`;
   const badge = $("#gNetBadge");
-  if (badge) badge.innerHTML = usesCdn ? `<span class="dot" style="background:var(--or2)"></span>Sandboxed · CDN scripts` : `<span class="dot y"></span>Strict offline · no network`;
+  if (badge) badge.innerHTML = usesCdn ? `<span class="dot" style="background:var(--acc2)"></span>Sandboxed · CDN scripts` : `<span class="dot y"></span>Strict offline · no network`;
   const holder = $("#gFrameWrap"); holder.querySelector("iframe")?.remove();
   const f = document.createElement("iframe");
   f.setAttribute("sandbox", "allow-scripts allow-forms allow-modals allow-pointer-lock"); f.setAttribute("title", g.title); f.setAttribute("referrerpolicy", "no-referrer");
   f.srcdoc = gameDoc(g.html, {strict:!usesCdn}); holder.prepend(f); BR.frame = f;
-  renderGameStats(); renderInspector(); showGameGate(false);
+  renderGameStats(); renderInspector(); showGameGate(false); renderTierWarn();
 }
 
 /* ---------- upload page ---------- */
@@ -286,7 +315,7 @@ function setDraft(html, name){
   const t = (html.match(/<title[^>]*>([^<]{1,80})<\/title>/i) || [])[1];
   DRAFT = {html}; $("#uHtml").value = html.length > 200000 ? "" : html; $("#uHtml").placeholder = html.length > 200000 ? `${name || "File"} loaded (${kb(new Blob([html]).size)}). Too large to show here.` : $("#uHtml").placeholder;
   if (t && !$("#uTitle").value) $("#uTitle").value = t.trim();
-  const usesApi = /v1\/chat\/completions|cartridge\.(chat|stream|json|classify)/.test(html);
+  const usesApi = /v1\/chat\/completions|(?:igloo|cartridge)\.(chat|stream|json|classify)/.test(html);
   const cdn = gameUsesCdn(html);
   $("#uStatus").textContent = `${name ? name + ": " : ""}${kb(new Blob([html]).size)} · ${usesApi ? "uses the model API" : "doesn't call the model API yet"} · ${cdn ? "loads CDN scripts" : "strict offline"}`;
 }
@@ -296,7 +325,7 @@ function draftGame(){
   const tags = ($("#uTags")?.value || "").split(",").map(t => t.trim().toLowerCase().replace(/[^a-z0-9-]/g, "")).filter(Boolean).slice(0, 5);
   const colors = [$("#uCol0")?.value || "#1a1d2b", $("#uCol1")?.value || "#7c5cff", $("#uCol2")?.value || "#b6f23a"];
   const motif = MOTIFS.includes($("#uMotif")?.value) ? $("#uMotif").value : "disk";
-  const runtime = RUNTIME_IDS.includes($("#uRuntime")?.value) ? $("#uRuntime").value : "pocket";
+  const runtime = GAME_RUNTIMES.includes($("#uRuntime")?.value) ? $("#uRuntime").value : "pocket";
   return {id:$("#uForm").dataset.id || "g-" + title.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 30) + "-" + Date.now().toString(36), title:title.slice(0, 60), author:$("#uAuthor").value.trim().slice(0, 40), blurb:$("#uBlurb").value.trim().slice(0, 160), html, genre:$("#uGenre").value, tags, runtime, colors, motif, added:Date.now()};
 }
 $("#uFile").onchange = async e => { const f = e.target.files[0]; if (f) setDraft(await f.text(), f.name); e.target.value = ""; };
@@ -317,3 +346,10 @@ $("#gActs").onclick = async e => {
 $("#uSubmit").onclick = () => { const g = draftGame(); if (g) submitGame(g); };
 $("#uShare").onclick = () => { const g = draftGame(); if (g) shareGameLink(g); };
 $("#gInspClear")?.addEventListener("click", () => { BR.log = []; renderInspector(); });
+$("#gTierWarn")?.addEventListener("click", async e => {
+  const a = e.target.dataset?.gtier; if (!a) return;
+  if (a === "keep"){ if (BR.game) BR.game._keepTier = true; }
+  else if (a.startsWith("rt:")) await loadRuntime(a.slice(3));
+  else if (a.startsWith("run:")){ try { ST.status = await stFetch("/igloo/run", {body:{key:a.slice(4)}}); DB.rt = "local"; save(); await loadRuntime("local"); await stationRefresh(); } catch (err) { toast(String(err?.message || err)); } }
+  renderTierWarn();
+});

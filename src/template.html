@@ -3,37 +3,40 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Cartridge Zone</title>
+<!-- Games run in a frame built from text (srcdoc). This policy is inherited by that frame and stops it from loading or becoming
+     any other page: without it, a sandboxed game could navigate itself to an outside address and shed its no-network policy. -->
+<meta http-equiv="Content-Security-Policy" content="frame-src 'none'; object-src 'none'; base-uri 'self'">
+<title>Igloo</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bungee&family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@500;600;700&display=swap" rel="stylesheet">
 <style>
 /* VOICE: a 2003 Flash portal, rebuilt for local AI. Loud, chunky, a little rude.
    IDEA: the cartridge. The model is the console you install once; games are tiny carts.
    PICTURE: procedural cover art per cart; the player screen is the hero once you click.
-   COLOUR+TYPE: graphite panels, hot orange, lime for wins, pink for dating sims. Bungee + Barlow.
+   COLOUR+TYPE: near-black panels, volt green for the thing to press, violet for identity, pink for dating sims. Bungee + Barlow.
    LAYOUT: header, runtime strip, featured banner, shelf grid; player = stage + stat rail. */
-:root{color-scheme:dark;--bg:#16171b;--p1:#212329;--p2:#2b2e36;--p3:#363a44;--ink:#efede6;--dim:#a5a8b1;--or:#ff5b1f;--or2:#ff8a3d;--lime:#b6f23a;--pink:#ff4f9a;--red:#ff4d4d;--line:#3b3f49}
+:root{color-scheme:dark;--bg:#0b0c10;--p1:#13151b;--p2:#1b1e27;--p3:#282c39;--ink:#f1f2f6;--dim:#9aa0b0;--acc:#7c5cff;--acc2:#a590ff;--lime:#c4ff3e;--pink:#ff4f9a;--red:#ff5a5f;--amber:#ffb224;--blue:#58b6ff;--line:#2a2e3b}
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,system-ui,sans-serif;overflow-x:clip}
 body::before{content:"";position:fixed;inset:0;pointer-events:none;background:repeating-linear-gradient(0deg,#ffffff05 0 1px,transparent 1px 3px);z-index:50}
-a{color:var(--or2)}
+a{color:var(--acc2)}
 button,input,select,textarea{font:inherit;color:inherit}
 button{cursor:pointer;border:0;border-radius:6px;min-height:44px;padding:0 16px;font-family:"Barlow Condensed",sans-serif;font-weight:700;font-size:17px;letter-spacing:.02em;background:var(--p3);color:var(--ink);box-shadow:inset 0 1px 0 #ffffff1f,inset 0 -3px 0 #0006}
 button:hover{filter:brightness(1.12)}button:active{transform:translateY(1px)}
 button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:3px solid var(--lime);outline-offset:2px}
 button[disabled]{opacity:.45;cursor:not-allowed;filter:none}
-.go{background:linear-gradient(var(--or2),var(--or));color:#1a0d05}
-.ok{background:linear-gradient(#ccff5c,var(--lime));color:#142000}
+.go{background:linear-gradient(#d6ff70,var(--lime));color:#0d1400}
+.ok{background:#c4ff3e1c;color:var(--lime);box-shadow:inset 0 0 0 1px #c4ff3e70}
 .ghost{background:transparent;box-shadow:inset 0 0 0 2px var(--line)}
 input,select,textarea{background:#121317;border:2px solid var(--line);border-radius:6px;padding:10px 12px;font-size:16px;width:100%}
 textarea{resize:vertical;line-height:1.45}
 label{display:block;font:600 14px/1.3 "Barlow Condensed",sans-serif;color:var(--dim);margin-bottom:5px}
 .wrap{max-width:1240px;margin:0 auto;padding:0 max(4vw,14px)}
-header{background:linear-gradient(#2a2c33,#1d1f24);border-bottom:3px solid var(--or)}
+header{background:linear-gradient(#181a23,#111319);border-bottom:3px solid var(--acc)}
 .hd{display:flex;align-items:center;gap:20px;min-height:72px;flex-wrap:wrap;padding-block:10px}
-.logo{font:26px/1 Bungee,sans-serif;color:var(--ink);text-decoration:none;text-shadow:3px 3px 0 var(--or),6px 6px 0 #0008;white-space:nowrap}
-.logo b{color:var(--or);text-shadow:3px 3px 0 #000}
+.logo{font:26px/1 Bungee,sans-serif;color:var(--ink);text-decoration:none;text-shadow:3px 3px 0 var(--acc),6px 6px 0 #0008;white-space:nowrap}
+.logo b{color:var(--lime);text-shadow:3px 3px 0 #000}
 nav{display:flex;gap:4px;overflow-x:auto;flex:1}
 nav a{flex:none;color:var(--dim);text-decoration:none;font:700 17px/44px "Barlow Condensed",sans-serif;padding:0 12px;border-radius:6px}
 nav a:hover,nav a.on{color:var(--ink);background:var(--p2)}
@@ -44,7 +47,7 @@ nav a.mk{color:var(--lime)}
 .dot{width:9px;height:9px;border-radius:50%;background:var(--dim)}.dot.y{background:var(--lime);box-shadow:0 0 8px var(--lime)}.dot.n{background:var(--red)}
 .rt select{width:auto;padding:8px 10px;min-height:44px}
 .bar{flex:1 1 220px;height:12px;background:#0e0f12;border-radius:6px;overflow:hidden;border:1px solid var(--line);display:none}
-.bar i{display:block;height:100%;width:0;background:repeating-linear-gradient(45deg,var(--or) 0 10px,var(--or2) 10px 20px);transition:width .3s}
+.bar i{display:block;height:100%;width:0;background:repeating-linear-gradient(45deg,var(--acc) 0 10px,var(--acc2) 10px 20px);transition:width .3s}
 .ptxt{flex-basis:100%;font-size:13px;color:var(--dim);display:none;overflow-wrap:anywhere}
 .cost{margin-left:auto;display:flex;gap:10px;flex-wrap:wrap}
 .cost b{color:var(--lime);font-variant-numeric:tabular-nums}
@@ -53,7 +56,7 @@ main{padding-block:28px 60px}
 .feat{position:relative;border-radius:10px;overflow:hidden;border:3px solid #000;box-shadow:0 0 0 2px var(--line),0 18px 40px #0008;min-height:300px;display:grid}
 .feat>svg{position:absolute;inset:0;width:100%;height:100%}
 .feat .ov{position:relative;align-self:end;padding:clamp(18px,3vw,34px);background:linear-gradient(transparent,#000d 55%);display:grid;gap:10px}
-.kick{font:700 15px/1 "Barlow Condensed",sans-serif;color:var(--or2)}
+.kick{font:700 15px/1 "Barlow Condensed",sans-serif;color:var(--acc2)}
 h1,h2{font-family:Bungee,sans-serif;font-weight:400;line-height:1.05;text-wrap:balance;margin:0}
 h1{font-size:clamp(30px,4.6vw,50px)}h2{font-size:clamp(22px,2.6vw,30px)}
 .lede{max-width:62ch;color:#d7d5cf;margin:0}
@@ -64,19 +67,19 @@ h1{font-size:clamp(30px,4.6vw,50px)}h2{font-size:clamp(22px,2.6vw,30px)}
 .shelfh{display:flex;justify-content:space-between;align-items:end;gap:12px;flex-wrap:wrap;margin-bottom:14px}
 .cats{display:flex;gap:6px;flex-wrap:wrap}
 .cats button{min-height:38px;font-size:15px;padding:0 12px}
-.cats button.on{background:var(--or);color:#1a0d05}
+.cats button.on{background:var(--acc);color:#fff}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:18px}
 .card{background:var(--p1);border-radius:8px;overflow:hidden;border:2px solid #000;box-shadow:0 0 0 1px var(--line);display:flex;flex-direction:column;transition:transform .15s}
-.card:hover{transform:translateY(-3px);box-shadow:0 0 0 2px var(--or)}
+.card:hover{transform:translateY(-3px);box-shadow:0 0 0 2px var(--acc)}
 .card .art{aspect-ratio:16/9;position:relative}.card .art svg{position:absolute;inset:0;width:100%;height:100%}
 .card .bd{padding:12px 14px 14px;display:flex;flex-direction:column;gap:8px;flex:1}
 .card h3{margin:0;font:700 22px/1.1 "Barlow Condensed",sans-serif}
 .card p{margin:0;font-size:15px;color:var(--dim);flex:1}
 .tag{font:700 13px/1 "Barlow Condensed",sans-serif;padding:4px 7px;border-radius:3px;background:var(--p3);color:var(--ink)}
-.tag.dating{background:var(--pink);color:#2a0013}.tag.tabletop{background:var(--lime);color:#142000}.tag.roleplay{background:var(--or2);color:#1a0d05}
+.tag.dating{background:var(--pink);color:#2a0013}.tag.tabletop{background:var(--lime);color:#0d1400}.tag.roleplay{background:var(--acc2);color:#0e0820}
 .meta{display:flex;gap:6px 12px;flex-wrap:wrap;font-size:13px;color:var(--dim)}
 .meta span{white-space:nowrap}
-.stars{color:var(--or2);letter-spacing:2px;white-space:nowrap}
+.stars{color:var(--acc2);letter-spacing:2px;white-space:nowrap}
 .empty{padding:28px;border:2px dashed var(--line);border-radius:8px;color:var(--dim);text-align:center}
 /* player */
 .play{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:18px;align-items:start}
@@ -89,8 +92,8 @@ h1{font-size:clamp(30px,4.6vw,50px)}h2{font-size:clamp(22px,2.6vw,30px)}
 .log{flex:1;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:12px;max-height:62vh;min-height:320px}
 .msg{max-width:84%;padding:10px 14px;border-radius:12px;white-space:pre-wrap;overflow-wrap:anywhere}
 .msg.npc{background:var(--p3);border-top-left-radius:3px}
-.msg.you{align-self:flex-end;background:#3a2318;border:1px solid #6b3418;border-top-right-radius:3px}
-.msg .who{display:block;font:700 13px/1.2 "Barlow Condensed",sans-serif;color:var(--or2);margin-bottom:3px}
+.msg.you{align-self:flex-end;background:#221c42;border:1px solid #47398a;border-top-right-radius:3px}
+.msg .who{display:block;font:700 13px/1.2 "Barlow Condensed",sans-serif;color:var(--acc2);margin-bottom:3px}
 .msg.sys{align-self:center;background:transparent;color:var(--dim);font-size:14px;text-align:center;max-width:95%}
 .fx{display:flex;gap:6px;flex-wrap:wrap;margin-top:7px}
 .fx span{font:700 13px/1 "Barlow Condensed",sans-serif;padding:4px 7px;border-radius:3px;background:#0005}
@@ -98,14 +101,14 @@ h1{font-size:clamp(30px,4.6vw,50px)}h2{font-size:clamp(22px,2.6vw,30px)}
 .roll{align-self:center;display:flex;align-items:center;gap:10px;background:#0f1013;border:1px solid var(--line);border-radius:8px;padding:8px 12px;font:600 15px/1.2 "Barlow Condensed",sans-serif}
 .roll svg{width:34px;height:34px;flex:none}
 .roll .s{color:var(--lime)}.roll .f{color:var(--red)}
-.cur::after{content:"▍";animation:bl 1s steps(1) infinite;color:var(--or)}
+.cur::after{content:"▍";animation:bl 1s steps(1) infinite;color:var(--acc)}
 @keyframes bl{50%{opacity:0}}
 .inp{border-top:1px solid var(--line);padding:12px;display:grid;gap:8px;background:var(--p2)}
 .inp form{display:flex;gap:8px}
 .inp textarea{min-height:48px;max-height:140px;flex:1}
 .sugg{display:flex;gap:6px;flex-wrap:wrap}
 .sugg button{min-height:36px;font:500 14px/1.2 Barlow,sans-serif;padding:6px 10px;background:var(--p1);text-align:left}
-.gate{padding:18px;display:grid;gap:10px;justify-items:start;background:#2a1a10;border-top:2px solid var(--or)}
+.gate{padding:18px;display:grid;gap:10px;justify-items:start;background:#171430;border-top:2px solid var(--acc)}
 .rail{display:grid;gap:14px;position:sticky;top:12px}
 .panel{background:var(--p1);border:1px solid var(--line);border-radius:10px;padding:14px}
 .panel h4{margin:0 0 10px;font:700 15px/1 "Barlow Condensed",sans-serif;color:var(--dim)}
@@ -119,17 +122,17 @@ h1{font-size:clamp(30px,4.6vw,50px)}h2{font-size:clamp(22px,2.6vw,30px)}
 .small{font-size:13px;color:var(--dim)}
 .end{position:fixed;inset:0;background:#000b;display:none;place-items:center;z-index:40;padding:16px}
 .end.on{display:grid}
-.endc{background:var(--p1);border:3px solid var(--or);border-radius:12px;padding:26px;max-width:440px;width:100%;display:grid;gap:14px;text-align:center;justify-items:center;box-shadow:0 0 0 6px #000,0 30px 80px #000}
+.endc{background:var(--p1);border:3px solid var(--acc);border-radius:12px;padding:26px;max-width:440px;width:100%;display:grid;gap:14px;text-align:center;justify-items:center;box-shadow:0 0 0 6px #000,0 30px 80px #000}
 .endc.win{border-color:var(--lime)}
 .big{font:clamp(34px,7vw,52px)/1 Bungee,sans-serif}
-.rate{display:flex;gap:2px}.rate button{min-height:44px;width:44px;padding:0;font-size:26px;background:transparent;box-shadow:none;color:var(--line)}.rate button.on{color:var(--or2)}
+.rate{display:flex;gap:2px}.rate button{min-height:44px;width:44px;padding:0;font-size:26px;background:transparent;box-shadow:none;color:var(--line)}.rate button.on{color:var(--acc2)}
 /* editor */
 .fs{display:grid;gap:14px;background:var(--p1);border:1px solid var(--line);border-radius:10px;padding:18px}
 .g2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .g4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
 .st{border:1px dashed var(--line);border-radius:8px;padding:12px;display:grid;gap:8px}
 .note{font-size:14px;color:var(--dim);margin:0}
-.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%) translateY(120px);background:var(--lime);color:#142000;font-weight:700;padding:12px 18px;border-radius:8px;transition:transform .25s,visibility .25s;z-index:60;visibility:hidden}
+.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%) translateY(120px);background:var(--lime);color:#0d1400;font-weight:700;padding:12px 18px;border-radius:8px;transition:transform .25s,visibility .25s;z-index:60;visibility:hidden}
 .toast.on{transform:translateX(-50%);visibility:visible}
 .demo{background:var(--pink);color:#2a0013;text-align:center;font-weight:700;padding:6px 12px;font-size:14px;display:flex;gap:6px 14px;align-items:center;justify-content:center;flex-wrap:wrap}
 .demo button{min-height:36px;font-size:15px;background:#2a0013;color:#fff;box-shadow:none}
@@ -155,7 +158,7 @@ footer{border-top:1px solid var(--line);padding:22px 0 40px;color:var(--dim);fon
 .seg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .seg button{height:auto;min-height:0;padding:10px 12px;text-align:left;display:grid;gap:4px;font-family:Barlow,sans-serif;font-weight:500;background:var(--p2);box-shadow:inset 0 0 0 2px var(--line)}
 .seg button b{font:700 17px "Barlow Condensed",sans-serif}.seg button small{color:var(--dim);font-size:13px;line-height:1.35}
-.seg button.on{box-shadow:inset 0 0 0 2px var(--or);background:#2c1d16}
+.seg button.on{box-shadow:inset 0 0 0 2px var(--acc);background:#1c1836}
 .mrow{border:1px dashed var(--line);border-radius:8px;padding:12px;display:grid;gap:8px;margin-bottom:10px}
 .narrow{width:150px}input.sw,input[type=color]{padding:2px;height:46px}
 .syntax{font-size:14px;color:var(--dim);background:#121317;border-radius:6px;padding:10px 12px}
@@ -169,16 +172,16 @@ footer{border-top:1px solid var(--line);padding:22px 0 40px;color:var(--dim);fon
 details summary{cursor:pointer;color:var(--dim);font-size:14px;min-height:32px;display:flex;align-items:center}
 .toggles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 14px}
 .tog{display:flex;gap:8px;align-items:center;color:var(--ink);font:500 15px Barlow,sans-serif;margin:0;min-height:36px}.tog input{width:20px;height:20px}
-input[type=range]{padding:0;height:36px;accent-color:var(--or)}.rv{color:var(--or2)}
+input[type=range]{padding:0;height:36px;accent-color:var(--acc)}.rv{color:var(--acc2)}
 .motifs{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:8px}
 .motifs button{padding:0;height:auto;min-height:0;aspect-ratio:16/10;position:relative;overflow:hidden;box-shadow:0 0 0 2px var(--line)}.motifs button svg{position:absolute;inset:0;width:100%;height:100%}
-.motifs button.on{box-shadow:0 0 0 3px var(--or)}
+.motifs button.on{box-shadow:0 0 0 3px var(--acc)}
 .edact{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:30px}
 button.sm{min-height:36px;font-size:15px;padding:0 12px}
 .health{list-style:none;margin:0;padding:0;display:grid;gap:8px;font-size:14px}
 .health li{display:grid;grid-template-columns:22px 1fr;gap:6px;align-items:start}
-.health li span{display:grid;place-items:center;width:20px;height:20px;border-radius:50%;font-weight:700;font-size:12px;background:var(--lime);color:#142000}
-.health li.h-warn span{background:var(--or2);color:#1a0d05}.health li.h-bad span{background:var(--red);color:#fff}
+.health li span{display:grid;place-items:center;width:20px;height:20px;border-radius:50%;font-weight:700;font-size:12px;background:var(--lime);color:#0d1400}
+.health li.h-warn span{background:var(--amber);color:#1a1000}.health li.h-bad span{background:var(--red);color:#fff}
 .bres{border-top:1px solid var(--line);padding:8px 0;font-size:14px;display:grid;gap:4px}.bq{font-style:italic;color:var(--ink)}
 .tagx{display:inline-block;background:var(--p3);border-radius:3px;padding:1px 6px;margin:1px 0;font-size:13px}
 .up{color:var(--lime)}.dn{color:var(--red)}
@@ -186,7 +189,7 @@ button.sm{min-height:36px;font-size:15px;padding:0 12px}
 .filebtn{margin:0;display:inline-flex;align-items:center;min-height:36px;padding:0 12px;border-radius:6px;box-shadow:inset 0 0 0 2px var(--line);cursor:pointer;color:var(--ink);font:700 15px "Barlow Condensed",sans-serif}
 .up-wrap,.up{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;align-items:start}
 .drop{display:grid;gap:4px;place-items:center;text-align:center;border:2px dashed var(--line);border-radius:10px;padding:28px;cursor:pointer;color:var(--ink);font-size:16px}
-.drop.over{border-color:var(--or);background:#2c1d16}
+.drop.over{border-color:var(--acc);background:#1c1836}
 .docs pre{background:#0e0f12;border:1px solid var(--line);border-radius:8px;padding:10px 12px;font:12.5px/1.5 ui-monospace,Menlo,monospace;margin:0}
 .docs ul{margin:0;padding-left:20px;display:grid;gap:4px;font-size:15px}.docs p{margin:0}
 .gh{border-radius:10px 10px 0 0;border:1px solid var(--line)}
@@ -195,17 +198,17 @@ button.sm{min-height:36px;font-size:15px;padding:0 12px}
 .ggate{position:absolute;inset:0;background:#000c;display:grid;place-items:center;padding:16px}
 @media(max-width:1000px){.ed,.up{grid-template-columns:minmax(0,1fr)}.edside{position:static;max-height:none}.tpls{grid-template-columns:repeat(2,minmax(0,1fr))}.motifs{grid-template-columns:repeat(4,minmax(0,1fr))}}
 @media(max-width:600px){.g3,.g5,.g6,.toggles,.seg{grid-template-columns:minmax(0,1fr)}.g6{grid-template-columns:repeat(2,minmax(0,1fr))}.gwrap{height:70vh}}
-.sharebar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 14px;background:#2a1a10;border-bottom:1px solid var(--or)}
+.sharebar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 14px;background:#171430;border-bottom:1px solid var(--acc)}
 .dlg{position:fixed;inset:0;background:#000b;display:grid;place-items:center;z-index:70;padding:16px}.dlg .panel{width:min(560px,100%)}
 #gActs{gap:6px}
 .mechip{display:flex;align-items:center;gap:8px;text-decoration:none;color:var(--ink);background:var(--p2);border-radius:999px;padding:3px 12px 3px 3px;min-height:40px;flex:none}
 .mechip svg{border-radius:50%}.mechip span{display:grid;line-height:1.1}.mechip b{font:700 15px "Barlow Condensed",sans-serif}.mechip small{font-size:12px;color:var(--dim)}
 .browsebar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:10px}.browsebar input{flex:1 1 260px}.browsebar select{width:auto}
-.tagrow{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:16px}.tagb{min-height:32px;padding:0 10px;font:600 14px Barlow,sans-serif;background:var(--p2);border-radius:999px;color:var(--dim);text-decoration:none;display:inline-flex;align-items:center;box-shadow:none}.tagb.on{background:var(--lime);color:#142000}
+.tagrow{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:16px}.tagb{min-height:32px;padding:0 10px;font:600 14px Barlow,sans-serif;background:var(--p2);border-radius:999px;color:var(--dim);text-decoration:none;display:inline-flex;align-items:center;box-shadow:none}.tagb.on{background:var(--lime);color:#0d1400}
 .card h3 a{color:inherit;text-decoration:none}.card .art{display:block}.votes{color:var(--lime);font-weight:700}
 .controw{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px;margin-bottom:26px}
 .contc,.nextc{display:flex;gap:12px;align-items:center;background:var(--p1);border:1px solid var(--line);border-radius:10px;padding:8px;text-decoration:none;color:var(--ink);text-align:left}
-.contc:hover,.nextc:hover{border-color:var(--or)}.nart{width:96px;flex:none;aspect-ratio:16/9;position:relative;border-radius:6px;overflow:hidden}.nart svg{position:absolute;inset:0;width:100%;height:100%}
+.contc:hover,.nextc:hover{border-color:var(--acc)}.nart{width:96px;flex:none;aspect-ratio:16/9;position:relative;border-radius:6px;overflow:hidden}.nart svg{position:absolute;inset:0;width:100%;height:100%}
 .contc b,.nextc b{display:block;font:700 18px/1.1 "Barlow Condensed",sans-serif}.contc small,.nextc small{color:var(--dim);font-size:13px;display:block}
 .mlist{display:grid;gap:6px;max-height:260px;overflow-y:auto}
 .mrow2{display:flex;gap:8px;align-items:center;opacity:.45}.mrow2.got{opacity:1}.mrow2 span{display:grid;line-height:1.2}.mrow2 b{font:700 15px "Barlow Condensed",sans-serif}.mrow2 small{font-size:12.5px;color:var(--dim)}
@@ -213,41 +216,145 @@ button.sm{min-height:36px;font-size:15px;padding:0 12px}
 .mtoasts{position:fixed;right:16px;bottom:16px;display:grid;gap:8px;z-index:80}
 .mtoast{display:flex;gap:10px;align-items:center;background:#111;border:2px solid #ffd166;border-radius:10px;padding:10px 14px;min-width:260px;transform:translateX(120%);transition:transform .35s cubic-bezier(.3,1.4,.5,1);box-shadow:0 10px 30px #000a}
 .mtoast.lv{border-color:var(--lime)}.mtoast.on{transform:none}.mtoast .micon{width:40px;height:40px}.mtoast div{display:grid;line-height:1.2}.mtoast small{color:#ffd166;font-weight:700;font-size:12px}.mtoast b{font:700 18px "Barlow Condensed",sans-serif}.mtoast span{font-size:13px;color:var(--dim)}
-.scorebig{font:44px/1 Bungee,sans-serif;color:var(--or2)}.mchips{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}.mchip{display:inline-flex;align-items:center;gap:6px;background:var(--p2);border-radius:999px;padding:3px 10px 3px 3px;font:700 14px "Barlow Condensed",sans-serif}.mchip .micon{width:24px;height:24px}
+.scorebig{font:44px/1 Bungee,sans-serif;color:var(--acc2)}.mchips{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}.mchip{display:inline-flex;align-items:center;gap:6px;background:var(--p2);border-radius:999px;padding:3px 10px 3px 3px;font:700 14px "Barlow Condensed",sans-serif}.mchip .micon{width:24px;height:24px}
 .msg.sys.hint{background:#1e2a12;border:1px solid #4b6b1d;color:#d8f5a8;border-radius:8px;padding:8px 12px;font-style:normal}
 .ihero{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:24px;align-items:center;margin-bottom:20px}.iart{aspect-ratio:16/9;position:relative;border-radius:10px;overflow:hidden;border:3px solid #000;box-shadow:0 0 0 2px var(--line)}.iart svg{position:absolute;inset:0;width:100%;height:100%}
-.itext{display:grid;gap:12px}.itext a{color:var(--or2)}.istats{display:flex;gap:8px 18px;flex-wrap:wrap;font-size:14px;color:var(--dim)}.istats b{color:var(--ink);font:700 18px "Barlow Condensed",sans-serif;margin-right:3px}
+.itext{display:grid;gap:12px}.itext a{color:var(--acc2)}.istats{display:flex;gap:8px 18px;flex-wrap:wrap;font-size:14px;color:var(--dim)}.istats b{color:var(--ink);font:700 18px "Barlow Condensed",sans-serif;margin-right:3px}
 .icols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;align-items:start}.review{border-top:1px solid var(--line);padding:8px 0}.review p{margin:4px 0 0;font-size:14px;white-space:pre-wrap}
 .mehero{display:flex;gap:18px;align-items:center;flex-wrap:wrap;margin-bottom:18px}.mebig svg{border-radius:24px}.lvl{margin:12px 0}.lvl .mb{margin:6px 0}
-.avpart{margin-bottom:10px}.avopts{display:flex;gap:6px;flex-wrap:wrap}.avo{min-height:38px;padding:4px 10px;font:600 14px Barlow,sans-serif;display:grid;gap:2px;justify-items:center;background:var(--p2)}.avo.on{box-shadow:inset 0 0 0 2px var(--or)}.avo small{font-size:11px;color:var(--dim)}.sw2{display:block;width:22px;height:22px;border-radius:50%}
+.avpart{margin-bottom:10px}.avopts{display:flex;gap:6px;flex-wrap:wrap}.avo{min-height:38px;padding:4px 10px;font:600 14px Barlow,sans-serif;display:grid;gap:2px;justify-items:center;background:var(--p2)}.avo.on{box-shadow:inset 0 0 0 2px var(--acc)}.avo small{font-size:11px;color:var(--dim)}.sw2{display:block;width:22px;height:22px;border-radius:50%}
 .brow{display:flex;justify-content:space-between;border-top:1px solid var(--line);padding:6px 0}.brow a{color:var(--ink)}
 .onbp{width:min(620px,100%);display:grid;gap:14px;padding:24px}.onbp h2{font-size:clamp(22px,3vw,30px)}.onbpicks{display:grid;gap:8px}
-.noteitem{border-top:1px solid var(--line);padding:6px 0;display:grid;gap:2px}.noteitem:first-child{border-top:0;padding-top:0}.noteitem b{font:700 14px "Barlow Condensed",sans-serif;color:var(--or2)}
+.coin{width:16px;height:16px;vertical-align:-3px;margin-right:3px;flex:none}.mechip .mecoins{display:inline-flex;align-items:center;font:700 15px "Barlow Condensed",sans-serif;color:#ffd166;border-left:1px solid var(--line);padding-left:8px}
+.mcards{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px}
+.mcard{background:var(--p1);border:1px solid var(--line);border-radius:10px;padding:14px;display:flex;flex-direction:column;gap:8px}.mcard.on{border-color:var(--lime);box-shadow:0 0 0 1px var(--lime)}.mcard.off{opacity:.55}
+.mcard h3{margin:0;font:700 22px/1.1 "Barlow Condensed",sans-serif}.mcard p{margin:0;flex:1}.bench b,.gA{color:var(--lime)}.gB{color:#ffd166}.gC{color:var(--acc2)}.gD{color:var(--red)}
+.wiz{margin-bottom:16px;border-color:var(--lime)}.wizf{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;align-items:start}.wizf textarea{min-height:48px}.wizf select{width:auto}.wizsteps{margin-top:12px}.health li.h-todo span{background:var(--p3);color:var(--dim)}
+.vbtn.on{box-shadow:inset 0 0 0 2px var(--lime);color:var(--lime)}.msg .who svg{vertical-align:-4px;margin-right:5px;border-radius:5px}
+.card{position:relative}.fav{position:absolute;top:8px;right:8px;width:44px;min-height:44px;padding:0;border-radius:50%;background:#000a;box-shadow:none;font-size:22px;line-height:1;color:#fff}.fav.on{color:var(--pink)}.itext .fav{position:static;background:var(--p2)}
+.dailyrow .chip{white-space:normal;line-height:1.25;background:#000a}.chip.hot{color:#1a1000;background:var(--amber)}
+.coinline{font:700 22px "Barlow Condensed",sans-serif;color:#ffd166}.coinline .coin{width:20px;height:20px}
+.chal{display:flex;gap:10px;align-items:center;flex:1 1 240px}.chal svg{border-radius:8px;flex:none}
+.shopbal{font:38px/1 Bungee,sans-serif;color:#ffd166}.shopbal .coin{width:30px;height:30px;vertical-align:-3px}.shopbal b{font-weight:400}
+.shopgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:12px}.shopi{background:var(--p1);border:1px solid var(--line);border-radius:10px;padding:12px;display:grid;gap:8px;justify-items:center;text-align:center}.shopi.on{border-color:var(--lime)}.shopi svg{border-radius:14px}.shopi b{font:700 17px "Barlow Condensed",sans-serif}.shopi button[aria-disabled=true]{opacity:.55}
+.noteitem{border-top:1px solid var(--line);padding:6px 0;display:grid;gap:2px}.noteitem:first-child{border-top:0;padding-top:0}.noteitem b{font:700 14px "Barlow Condensed",sans-serif;color:var(--acc2)}
 .overbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:12px 14px;background:var(--p2);border-top:2px solid var(--lime)}
 .insp{margin-top:12px;background:var(--p1);border:1px solid var(--line);border-radius:10px;padding:10px 14px}
 .insp>summary{font:700 15px/1.2 "Barlow Condensed",sans-serif;color:var(--ink)}
 .inspitem{border-top:1px solid var(--line);padding:6px 0}.inspitem.err>summary{color:var(--red)}
 .inspitem>summary{display:flex;justify-content:space-between;gap:10px;font-size:14px}
 .inspbody{display:grid;gap:8px;margin-top:6px}.inspbody pre{background:#0e0f12;border:1px solid var(--line);border-radius:6px;padding:8px;font:12px/1.4 ui-monospace,Menlo,monospace;margin:4px 0 0;overflow-x:auto;max-height:220px}
-@media(max-width:900px){.ihero,.icols{grid-template-columns:minmax(0,1fr)}.mechip span{display:none}}
+@media(max-width:700px){.wizf{grid-template-columns:minmax(0,1fr)}.wizf select{width:100%}}
+@media(max-width:900px){.ihero,.icols{grid-template-columns:minmax(0,1fr)}.mechip span:not(.mecoins){display:none}}
 @media(max-width:600px){.hd{gap:6px 12px}.logo{font-size:21px;flex:1}nav{order:3;flex:1 1 100%}.cost .chip:first-child,.rti label[for=rtSel]{display:none}.rti{gap:8px 10px}.rt select{flex:1;min-width:0}}
+/* ---------- desktop app pieces: models, downloads, phone pairing, setup, developer page ---------- */
+.tier{font:700 12px/1 "Barlow Condensed",sans-serif;letter-spacing:.1em;text-transform:uppercase;padding:5px 8px;border-radius:4px;background:#58b6ff1f;color:var(--blue);white-space:nowrap}
+.tier.t-desk{background:#c4ff3e1c;color:var(--lime)}.tier.t-tower{background:#7c5cff2e;color:var(--acc2)}.tier.t-studio{background:#ff4f9a24;color:#ff86b8}
+.sthero{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:18px 20px;border-radius:10px;border:1px solid var(--line);background:linear-gradient(120deg,#171a22,#12141a)}
+.sthero.on{border-color:#c4ff3e59;background:linear-gradient(120deg,#c4ff3e17,#12141a 55%)}
+.sthero .pulse{width:12px;height:12px;border-radius:50%;background:var(--dim);flex:none}.sthero.on .pulse{background:var(--lime);box-shadow:0 0 0 5px #c4ff3e26,0 0 18px var(--lime)}
+.sthero .swho{flex:1 1 260px}.stk{font:700 12px/1 "Barlow Condensed",sans-serif;letter-spacing:.16em;text-transform:uppercase;color:var(--dim)}
+.stn{font:700 28px/1.15 "Barlow Condensed",sans-serif;margin:3px 0 2px}
+.sech{font:700 13px/1 "Barlow Condensed",sans-serif;letter-spacing:.16em;text-transform:uppercase;color:var(--dim);margin:26px 0 10px;display:flex;gap:10px;align-items:baseline;justify-content:space-between;flex-wrap:wrap}
+.sech span{font:400 13px/1.3 Barlow,sans-serif;letter-spacing:0;text-transform:none}
+.srows{display:grid;gap:1px;background:var(--line);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.srow{display:flex;align-items:center;gap:14px;padding:13px 16px;background:var(--p1);flex-wrap:wrap}.srow.on{background:linear-gradient(90deg,#c4ff3e12,var(--p1) 60%)}
+.srow .tier{flex:none;min-width:64px;text-align:center}.srow .mi{flex:1 1 260px}.srow .mi b{font:700 19px/1.2 "Barlow Condensed",sans-serif}
+.srow .acts{display:flex;gap:8px;flex:none;align-items:center}
+.rec{font:700 11px/1 "Barlow Condensed",sans-serif;letter-spacing:.1em;text-transform:uppercase;color:#0d1400;background:var(--lime);padding:3px 6px;border-radius:3px;margin-left:8px;vertical-align:2px}
+.dl{display:grid;gap:5px;margin-top:8px;font-size:13px;color:var(--dim);font-variant-numeric:tabular-nums}.dlb{height:6px;border-radius:3px;background:#000;overflow:hidden}
+.dlb i{display:block;height:100%;border-radius:3px;background:linear-gradient(90deg,var(--acc),var(--blue));transition:width .6s linear}
+.sw{min-height:0!important;width:44px;height:24px;border-radius:12px;padding:0;background:var(--p3);position:relative;flex:none;box-shadow:inset 0 0 0 1px var(--line)!important}
+.sw::after{content:"";position:absolute;left:3px;top:3px;width:18px;height:18px;border-radius:50%;background:var(--dim);transition:transform .15s,background .15s}
+.sw.on{background:#c4ff3e33;box-shadow:inset 0 0 0 1px #c4ff3e80!important}.sw.on::after{transform:translateX(20px);background:var(--lime)}
+.setrow{display:flex;align-items:center;gap:14px;padding:12px 16px;background:var(--p1)}.setrow>div{flex:1}.setrow b{font-weight:600}.setrow select{width:auto;padding:6px 8px}
+.phonec{display:flex;gap:22px;flex-wrap:wrap;align-items:center;padding:18px 20px;border:1px solid var(--line);border-radius:10px;background:var(--p1)}
+.qr{width:168px;height:168px;flex:none;border-radius:10px;overflow:hidden;background:#fff;padding:6px}.qr svg{display:block;width:100%;height:100%}
+.qr.big{width:248px;height:248px}
+.phonec.two{align-items:flex-start;gap:28px}.wgstep{display:grid;gap:10px;justify-items:start;flex:1 1 250px;max-width:340px}
+.qr.off{background:repeating-linear-gradient(45deg,#1b1e27 0 10px,#171a22 10px 20px);display:grid;place-items:center;color:var(--dim);font-size:13px;text-align:center;padding:14px}
+.phonec ol{margin:0;padding-left:20px;display:grid;gap:6px}.phonec .pcode{font:700 24px ui-monospace,Menlo,monospace;letter-spacing:.16em;color:var(--lime)}
+.addr{font:600 14px ui-monospace,Menlo,monospace;color:var(--ink);overflow-wrap:anywhere}
+.dlg.setup{background:radial-gradient(900px 500px at 50% 0,#7c5cff30,transparent 70%),#07080bf2;overflow:auto;align-items:start;padding-block:max(16px,6vh)}
+.setupc{width:min(920px,100%);display:grid;grid-template-columns:minmax(0,300px) minmax(0,1fr);border-radius:14px;overflow:hidden;border:1px solid var(--line);background:var(--p1);box-shadow:0 40px 120px #000c}
+.setupa{padding:30px 26px;background:linear-gradient(160deg,#7c5cff38,#13151b 62%);display:flex;flex-direction:column;gap:18px;border-right:1px solid var(--line)}
+.setupa img{width:72px;height:72px}.setupa .logo{font-size:19px;text-shadow:2px 2px 0 var(--acc)}
+.setupa ul{list-style:none;margin:auto 0 0;padding:0;display:grid;gap:12px;font-size:14px;color:#d6d9e2}.setupa li{display:flex;gap:10px}.setupa li::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--lime);margin-top:7px;flex:none}
+.setupb{padding:30px;display:grid;gap:16px;align-content:start}.setupb h2{font:700 30px/1.1 "Barlow Condensed",sans-serif;text-transform:none;letter-spacing:0;color:var(--ink)}
+.hwbox{display:flex;gap:12px;align-items:center;padding:12px 14px;border-radius:8px;background:#0b0c10;border:1px solid var(--line)}.hwbox svg{flex:none;color:var(--acc2)}
+.pickbox{padding:14px;border-radius:8px;border:1px solid #c4ff3e59;background:#c4ff3e0d;display:grid;gap:6px}.pickbox b{font:700 22px/1.1 "Barlow Condensed",sans-serif}
+.optrow{display:flex;gap:12px;align-items:center}.optrow span{flex:1}
+.steps{list-style:none;margin:0;padding:0;display:grid;gap:14px}.steps li{display:grid;grid-template-columns:26px minmax(0,1fr);gap:12px;align-items:start}
+.steps .n{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font:700 14px "Barlow Condensed",sans-serif;background:var(--p3);color:var(--dim)}
+.steps li.done .n{background:var(--lime);color:#0d1400}.steps li.now .n{background:var(--acc);color:#fff;box-shadow:0 0 0 4px #7c5cff38}.steps li.wait{opacity:.55}
+.devhero{padding:34px clamp(18px,3vw,36px);border-radius:12px;border:1px solid var(--line);background:radial-gradient(700px 300px at 85% 0,#7c5cff3d,transparent 70%),linear-gradient(#161920,#12141a);display:grid;gap:12px}
+.livepill{display:inline-flex;align-items:center;gap:8px;font:600 14px/1 Barlow,sans-serif;padding:9px 12px;border-radius:999px;background:#0b0c10;border:1px solid var(--line)}
+.devgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:14px;margin-top:14px}
+.code{position:relative;margin:0;background:#07080b;border:1px solid var(--line);border-radius:8px;padding:14px;font:13px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow-x:auto;color:#d9dcec;white-space:pre;tab-size:2}
+.code .k{color:var(--acc2)}.code .s{color:var(--lime)}.code .c{color:#6f768a}
+.panel h4.hrow{display:flex;justify-content:space-between;align-items:center;gap:10px;min-height:28px}.copy{min-height:26px!important;font-size:12px!important;padding:0 9px;background:var(--p3);letter-spacing:.08em;text-transform:uppercase;color:var(--ink)}
+.facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));background:var(--p1);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.facts div{padding:16px;border-right:1px solid var(--line);border-bottom:1px solid var(--line);margin:0 -1px -1px 0}.facts b{display:block;font:700 18px/1.2 "Barlow Condensed",sans-serif;margin-bottom:4px}
+#stBar{display:none}.pill{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;color:var(--dim);text-decoration:none;font:600 13px/1 Barlow,sans-serif}.pill b{color:var(--ink);font-weight:600}.pill.hot{color:var(--lime)}.pill:hover b{text-decoration:underline}
+@media(max-width:900px){.facts{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:760px){.devgrid{grid-template-columns:minmax(0,1fr)}.setupc{grid-template-columns:minmax(0,1fr)}.setupa{border-right:0;border-bottom:1px solid var(--line);padding:20px}.setupa ul{display:none}.setupb{padding:20px}.srow .acts{flex:1 1 100%}}
+
+/* ---------- the desktop app's look (body.app): a game client, not a web page in a frame ---------- */
+body.app{background:radial-gradient(1100px 420px at 50% -170px,#7c5cff2b,transparent 70%) fixed,var(--bg);padding-bottom:44px}
+body.app::before{display:none}
+body.app header{position:sticky;top:0;z-index:40;background:#101218f2;backdrop-filter:blur(12px);border-bottom:1px solid #000;box-shadow:0 1px 0 #ffffff0d}
+body.app .hd{min-height:54px;padding-block:0;gap:6px 22px}
+body.app .logo{font-size:17px;text-shadow:2px 2px 0 var(--acc);letter-spacing:.03em}body.app .logo b{text-shadow:none}
+body.app nav{gap:0}
+body.app nav a,body.app nav a.mk{font:600 13.5px/54px "Barlow Condensed",sans-serif;letter-spacing:.11em;text-transform:uppercase;padding:0 13px;border-radius:0;color:var(--dim)}
+body.app nav a:hover{color:var(--ink);background:none}
+body.app nav a.on{color:#fff;background:linear-gradient(transparent 35%,#7c5cff2e);box-shadow:inset 0 -2px 0 var(--acc)}
+body.app.shell header{-webkit-app-region:drag}body.app.shell header a,body.app.shell header button{-webkit-app-region:no-drag}
+body.app.shell.mac .hd{padding-left:78px}body.app.shell.win .hd{padding-right:150px}
+body.app .mechip{background:transparent;box-shadow:inset 0 0 0 1px var(--line);min-height:36px}
+body.app h1,body.app h2{font-family:"Barlow Condensed",sans-serif;font-weight:700}
+body.app h1{font-size:clamp(28px,3.4vw,40px);letter-spacing:.005em}
+body.app .shelfh h2{font-size:14px;letter-spacing:.16em;text-transform:uppercase;color:var(--dim)}
+body.app .panel,body.app .mcard{border-radius:8px;background:linear-gradient(#161920,#12141a)}
+body.app input,body.app select,body.app textarea{border-width:1px;border-radius:5px}
+body.app button{border-radius:5px;letter-spacing:.04em;box-shadow:inset 0 1px 0 #ffffff1a}
+body.app .ghost{box-shadow:inset 0 0 0 1px var(--line)}body.app .ghost:hover{box-shadow:inset 0 0 0 1px var(--dim);filter:none}
+body.app .ok{box-shadow:inset 0 0 0 1px #c4ff3e70}
+body.app footer{display:none}
+body.app main{padding-block:26px 70px}
+html:has(body.app),body.app *{scrollbar-width:thin;scrollbar-color:#343949 transparent}
+body.app .toast{bottom:60px;border-radius:6px;background:#1b1e27;color:var(--ink);border:1px solid var(--line);border-left:3px solid var(--lime);font-weight:600;box-shadow:0 12px 34px #000a}
+body.app .rt{position:fixed;left:0;right:0;bottom:0;z-index:45;background:#0d0e13f5;backdrop-filter:blur(10px);border-top:1px solid var(--line);border-bottom:0}
+body.app .rti{max-width:none;padding:0 14px;min-height:40px;gap:4px 16px;flex-wrap:nowrap;font-size:13px}
+body.app .rt label,body.app #rtSel,body.app #rtBtn,body.app #cacheBtn,body.app #localCfgBtn,body.app #rtNew,body.app .rt .bar,body.app .cost .chip:nth-child(2){display:none!important}
+body.app .rt .row{order:9;flex:none}body.app .rt .chip{background:none;padding:0;font:600 13px/1 Barlow,sans-serif}
+body.app .cost{order:8;margin-left:0;flex:none;flex-wrap:nowrap;color:var(--dim)}
+body.app #muteBtn{min-height:28px;box-shadow:none;padding:0 8px;font-size:13px;color:var(--dim);background:none}
+body.app .ptxt{flex:1 1 0;order:2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12.5px}
+body.app #stBar{display:flex;gap:16px;align-items:center;order:3;flex:none}
+@media(hover:hover) and (pointer:fine){body.app button{min-height:38px;font-size:15px}body.app button.sm{min-height:32px;font-size:14px}}
+@media(max-width:760px){body.app .hd{flex-wrap:wrap;padding-block:6px}body.app nav{order:3;flex:1 1 100%}body.app nav a,body.app nav a.mk{line-height:38px}body.app .ptxt,body.app .cost{display:none!important}body.app #stBar{flex:1;justify-content:flex-end;min-width:0;overflow:hidden}body.app #stBar .pill.opt{display:none}}
 </style>
 </head>
 <body>
 <div class="demo" id="demoBar" hidden><span id="demoTxt">Demo mode: scripted replies, no model. Remove <code>?mock</code> from the address to use the real in-browser runtime.</span> <button id="dlBtn" hidden>Download the playable version</button></div>
 <header><div class="wrap hd">
-  <a class="logo" href="#portal">CARTRIDGE<b>.</b>ZONE</a>
+  <a class="logo" href="#portal">IGLOO<b>.</b></a>
   <nav id="nav">
-    <a href="#portal" data-r="portal">Front page</a>
-    <a href="#yours" data-r="yours">Your carts</a>
-    <a href="#make" data-r="make" class="mk">+ Make a cart</a>
-    <a href="#upload" data-r="upload" class="mk">↑ Upload a game</a>
+    <a href="#portal" data-r="portal" data-app="Store">Front page</a>
+    <a href="#yours" data-r="yours" data-app="Library">Your carts</a>
+    <a href="#make" data-r="make" class="mk" data-app="Create">+ Make a cart</a>
+    <a href="#upload" data-r="upload" class="mk" data-app="Upload">↑ Upload a game</a>
+    <a href="#shop" data-r="shop" data-app="Shop">Shop</a>
+    <a href="#console" data-r="console" data-app="Models">Console</a>
+    <a href="#dev" data-r="dev" data-app="Developers">Developers</a>
   </nav>
   <a href="#me" class="mechip" id="meChip" aria-label="Your profile"></a>
 </div></header>
 
 <div class="rt"><div class="wrap rti">
   <span class="chip" id="gpuChip"><span class="dot" id="gpuDot"></span><span id="gpuTxt">Checking WebGPU…</span></span>
+  <span id="stBar"></span>
   <span class="row" style="gap:8px">
     <label for="rtSel" style="margin:0">Runtime</label>
     <select id="rtSel"></select>
@@ -256,6 +363,7 @@ button.sm{min-height:36px;font-size:15px;padding:0 12px}
     <button class="ghost sm" id="cacheBtn">Storage</button>
     <button class="ghost sm" id="muteBtn" aria-label="Toggle sound">🔊 Sound on</button>
   </span>
+  <a class="small" id="rtNew" href="#console" hidden></a>
   <div class="bar" id="bar"><i id="barI"></i></div>
   <span class="cost"><span class="chip">Tokens made on this device: <b id="tokN">0</b></span><span class="chip">Server cost: <b>$0.00</b></span><span class="chip" id="tpsChip" hidden><b id="tps">0</b> tok/s</span></span>
   <div class="ptxt" id="ptxt"></div>
@@ -265,13 +373,13 @@ button.sm{min-height:36px;font-size:15px;padding:0 12px}
   <section class="view" id="v-portal">
     <div id="featured"></div>
     <div class="pitch" id="pitch">
-      <div><b>Install the console once</b>One small open model downloads to your browser and stays cached. About 0.9 GB for Pocket.</div>
+      <div id="pitch1"><b>Install the console once</b>One small open model downloads to your browser and stays cached. About 1 GB for Pocket; pick a bigger one on the <a href="#console">Console</a> page.</div>
       <div><b>Carts are kilobytes</b>Each game is a character, rules and stats in a few KB of JSON. Loading a new one is instant.</div>
       <div><b>Your GPU, your game</b>Everything runs on this device. A hit cart costs its maker nothing, no matter how many people play it.</div>
     </div>
     <div id="contSec" hidden><div class="shelfh"><h2>Continue playing</h2></div><div class="controw" id="contRow"></div></div>
     <div class="shelfh"><h2 id="shelfTitle">Browse games</h2><div class="cats" id="cats"></div></div>
-    <div class="browsebar" id="browseBar"><input id="browseQ" type="search" placeholder="Search games, creators, tags…" aria-label="Search games"><select id="browseSort" aria-label="Sort"><option value="featured">Featured</option><option value="new">Newest</option><option value="top">Top rated</option><option value="unplayed">Not played yet</option><option value="played">Most played by you</option></select><span class="small" id="browseCount"></span></div>
+    <div class="browsebar" id="browseBar"><input id="browseQ" type="search" placeholder="Search games, creators, tags…" aria-label="Search games"><select id="browseSort" aria-label="Sort"><option value="featured">Featured</option><option value="new">Newest</option><option value="top">Top rated</option><option value="unplayed">Not played yet</option><option value="played">Most played by you</option><option value="favs">Your favourites</option></select><span class="small" id="browseCount"></span></div>
     <div class="tagrow" id="tagRow"></div>
     <div class="grid" id="grid"></div>
     <div id="shelfSec" hidden><div class="shelfh" style="margin-top:34px"><h2>Community shelf</h2><span class="small">Made by players and reviewed before they go up. <a href="#make">Make a cart</a> or <a href="#upload">upload a game</a>, then press Submit to the shelf.</span></div><div class="grid" id="shelfGrid"></div></div>
@@ -282,7 +390,7 @@ button.sm{min-height:36px;font-size:15px;padding:0 12px}
   <section class="view" id="v-play">
     <div class="play">
       <div class="stage">
-        <div class="sthd"><div class="pic" id="pPic"></div><div style="flex:1"><div class="kick" id="pKick"></div><h2 id="pTitle"></h2></div><a href="#portal" class="small">Exit</a></div>
+        <div class="sthd"><div class="pic" id="pPic"></div><div style="flex:1"><div class="kick" id="pKick"></div><h2 id="pTitle"></h2></div><button type="button" class="ghost sm vbtn" id="voiceBtn" aria-pressed="false">Voice: off</button><a href="#portal" class="small">Exit</a></div>
         <div class="sharebar" id="pShare" hidden></div>
         <div class="sharebar" id="rtWarn" hidden></div>
         <div class="log" id="log" aria-live="polite"></div>
@@ -312,6 +420,10 @@ button.sm{min-height:36px;font-size:15px;padding:0 12px}
   <section class="view" id="v-make">
     <h1 style="margin-bottom:8px">Make a cart</h1>
     <p class="lede" style="margin-bottom:18px">Pick a game type, write a character, then decide what moves the meters. The rules you write decide every number; the model only plays the character. Test any line on the right as you go.</p>
+    <div class="panel wiz"><h4>Cart wizard</h4><p class="note" style="margin-bottom:10px">Describe a game in a sentence or two and the model on your GPU drafts the whole cart: the character, how they talk, the rules that move the meters, the endings. Then change anything below.</p>
+      <form id="wizForm" class="wizf"><textarea id="wizPitch" rows="2" maxlength="400" aria-label="Describe your game" placeholder="A lighthouse keeper who hasn't spoken to anyone in a year. Win her trust before the storm hits."></textarea>
+        <select id="wizType" aria-label="Game type"><option value="auto">Pick the game type for me</option><option value="social">Conversation</option><option value="dice">Dice encounter</option><option value="barter">Haggle</option></select><button class="go" id="wizGo" type="submit">Draft it</button></form>
+      <div id="wizOut"></div></div>
     <div class="ed">
       <div id="edMain"></div>
       <aside class="edside">
@@ -340,7 +452,7 @@ button.sm{min-height:36px;font-size:15px;padding:0 12px}
         <div><label for="uHtml">Or paste the HTML</label><textarea id="uHtml" rows="8" spellcheck="false" style="font:12px/1.4 ui-monospace,Menlo,monospace" placeholder="<!DOCTYPE html>…"></textarea><div class="hint" id="uStatus"></div></div>
         <div class="g2"><div><label for="uTitle">Title</label><input id="uTitle" maxlength="60"></div><div><label for="uAuthor">Made by</label><input id="uAuthor" maxlength="40"></div></div>
         <div class="g2"><div><label for="uBlurb">One-line pitch</label><input id="uBlurb" maxlength="160"></div><div><label for="uGenre">Category</label><select id="uGenre"><option value="roleplay">Roleplay</option><option value="dating">Dating sim</option><option value="mystery">Mystery</option><option value="tabletop">Tabletop</option></select></div></div>
-        <div class="g3"><div><label for="uTags">Tags (comma-separated)</label><input id="uTags" placeholder="arcade, sci-fi, puzzle" maxlength="100"></div><div><label for="uRuntime">Built for</label><select id="uRuntime"><option value="pocket">Pocket (1B)</option><option value="desk">Desk (3B)</option><option value="tower">Tower (8B)</option></select></div><div><label for="uMotif">Cover motif</label><select id="uMotif"><option value="disk">Disk</option><option value="train">Train</option><option value="fang">Fang</option><option value="bridge">Bridge</option><option value="bazaar">Bazaar</option><option value="cafe">Cafe</option><option value="castle">Castle</option><option value="forest">Forest</option></select></div></div>
+        <div class="g3"><div><label for="uTags">Tags (comma-separated)</label><input id="uTags" placeholder="arcade, sci-fi, puzzle" maxlength="100"></div><div><label for="uRuntime">Built for</label><select id="uRuntime"><option value="pocket">Pocket (1B)</option><option value="desk">Desk (3B)</option><option value="tower">Tower (8B)</option><option value="studio">Studio (30B, desktop app)</option></select></div><div><label for="uMotif">Cover motif</label><select id="uMotif"><option value="disk">Disk</option><option value="train">Train</option><option value="fang">Fang</option><option value="bridge">Bridge</option><option value="bazaar">Bazaar</option><option value="cafe">Cafe</option><option value="castle">Castle</option><option value="forest">Forest</option></select></div></div>
         <div class="g3"><div><label for="uCol0">Background</label><input id="uCol0" type="color" class="sw" value="#1a1d2b"></div><div><label for="uCol1">Main colour</label><input id="uCol1" type="color" class="sw" value="#7c5cff"></div><div><label for="uCol2">Accent colour</label><input id="uCol2" type="color" class="sw" value="#b6f23a"></div></div>
         <div class="row"><button type="button" class="go" id="uTest">Play test</button><button type="button" class="ok" id="uSave">Save to your games</button><button type="button" class="ghost" id="uLoadExample">Load the example</button></div>
         <div class="row"><button type="button" class="ghost sm" id="uShare">Copy play link</button><button type="button" class="ghost sm" id="uSubmit">Submit to the shelf</button></div>
@@ -348,8 +460,9 @@ button.sm{min-height:36px;font-size:15px;padding:0 12px}
       </form>
       <div class="fs docs">
         <h2 style="font-size:22px">How games talk to the model</h2>
-        <p>Inside Cartridge Zone, these work exactly like the OpenAI API, answered by the model on the player's own device:</p>
+        <p>Inside Igloo, these work exactly like the OpenAI API, answered by the model on the player's own device:</p>
         <ul><li><code>POST /v1/chat/completions</code> with messages, temperature, max_tokens, stop, seed</li><li><code>stream: true</code> server-sent events, like the real API</li><li><code>response_format: {type: "json_object", schema}</code> for structured output</li><li><code>GET /v1/models</code> lists the runtimes</li></ul>
+        <p class="small">Players choose the model behind each runtime on their <a href="#console">Console</a> page. Reasoning models are told to answer directly, so your game never receives <code>&lt;think&gt;</code> text.</p>
         <h4>Plain fetch</h4>
 <pre><code>const res = await fetch("/v1/chat/completions", {
   method: "POST",
@@ -361,22 +474,24 @@ button.sm{min-height:36px;font-size:15px;padding:0 12px}
 const reply = (await res.json()).choices[0].message.content;</code></pre>
         <h4>The official OpenAI SDK</h4>
 <pre><code>import OpenAI from "https://esm.sh/openai";
-const ai = new OpenAI({ baseURL: "https://cartridge.local/v1",
+const ai = new OpenAI({ baseURL: "https://igloo.local/v1",
   apiKey: "local", dangerouslyAllowBrowser: true });
 const r = await ai.chat.completions.create({
   model: "pocket", messages: [{role: "user", content: "Hi"}] });</code></pre>
         <h4>The built-in helper</h4>
-<pre><code>const line = await cartridge.chat(messages, {max_tokens: 60});
-const data = await cartridge.json(messages, schema);
-const {label} = await cartridge.classify(input, ["fight","flee","talk"]);
-for await (const t of cartridge.stream(messages, {signal})) out.textContent += t;</code></pre>
+<pre><code>const line = await igloo.chat(messages, {max_tokens: 60});
+const data = await igloo.json(messages, schema);
+const {label} = await igloo.classify(input, ["fight","flee","talk"]);
+for await (const t of igloo.stream(messages, {signal})) out.textContent += t;</code></pre>
         <h4>Medals, scoreboards and saves</h4>
-<pre><code>const me = await cartridge.player();   // {name, level, avatar}
-await cartridge.unlockMedal("first-win",
+<pre><code>const me = await igloo.player();   // {name, level, avatar}
+await igloo.unlockMedal("first-win",
   {name: "First Win", desc: "Beat level 1", points: 10});
-await cartridge.postScore(4200);           // personal best
-await cartridge.save("slot1", {level: 3}); // up to 10 slots
-const progress = await cartridge.load("slot1");</code></pre>
+await igloo.postScore(4200);           // personal best
+await igloo.save("slot1", {level: 3}); // up to 10 slots
+const progress = await igloo.load("slot1");
+await igloo.speak("Welcome back.",     // said aloud if the player
+  {voice: "bm_george"});                   // has the voice chip on</code></pre>
         <p class="small">Medals count toward the player's level and show on their profile and your game's page. Points are 5, 10, 25, 50 or 100.</p>
         <h4>House rules</h4>
         <ul><li>Games that don't import external scripts run in <b>strict offline</b> CSP (zero network access). Games that import from public script CDNs (jsDelivr, unpkg, esm.sh, cdnjs) are labeled clearly and still have <code>connect-src 'none'</code>, no cookies, and no access to this site.</li><li>Inline your images and sounds as data URLs for strict offline mode.</li><li>Replies are capped at 1,024 tokens, and one request runs at a time.</li><li>Small models are great at short in-character lines and bad at keeping score. Keep numbers in your own code.</li></ul>
@@ -386,10 +501,14 @@ const progress = await cartridge.load("slot1");</code></pre>
   </section>
 
   <section class="view" id="v-info"><div id="infoBody"></div></section>
+  <section class="view" id="v-console"><h1 style="margin-bottom:8px" id="consoleH">Your console</h1><p class="lede" style="margin-bottom:18px" id="consoleLede">The console is the model that plays every character. Games ask for a tier, and you choose which model fills it. Each one downloads once and stays cached in this browser.</p><div id="consoleBody"></div></section>
+  <section class="view" id="v-shop"><h1 style="margin-bottom:14px">Avatar shop</h1><div id="shopBody"></div></section>
+  <section class="view" id="v-dev"><div id="devBody"></div></section>
   <section class="view" id="v-me"><h1 style="margin-bottom:14px">Your profile</h1><div id="meBody"></div></section>
 
   <section class="view" id="v-game">
     <div class="sthd gh"><div style="flex:1"><div class="kick" id="gKick"></div><h2 id="gTitle"></h2><div class="small" id="gInfo"></div></div><div class="row" id="gActs"></div><span class="chip" id="gNetBadge"><span class="dot y"></span>Strict offline · no network</span><a href="#portal" class="small">Exit</a></div>
+    <div class="sharebar" id="gTierWarn" hidden></div>
     <div class="gwrap" id="gFrameWrap">
       <div class="ggate" id="gGate" hidden><div class="endc"><div class="kick">This game wants to use the model</div><p class="lede" id="gGateTxt"></p><button class="go" id="gGateBtn">Install and play</button></div></div>
     </div>
@@ -397,20 +516,22 @@ const progress = await cartridge.load("slot1");</code></pre>
     <details class="insp" id="gInsp"><summary>Model inspector <span class="small" id="gInspCount"></span></summary><div class="row" style="margin:8px 0"><button type="button" class="ghost sm" id="gInspClear">Clear log</button></div><div id="gInspList"></div></details>
   </section>
 </main>
-<footer><div class="wrap">To run the real version: save the file, run <code>python3 -m http.server 8000</code> in its folder, then open <code>localhost:8000/cartridge-zone.html</code> in Chrome, Edge, or Safari 26+.<br>Prototype. Models run through <a href="https://github.com/mlc-ai/web-llm">WebLLM</a> on WebGPU; weights come from Hugging Face and are cached by your browser. Ratings and plays are stored only in this browser.</div></footer>
+<footer><div class="wrap">To run the real version: save the file, run <code>python3 -m http.server 8000</code> in its folder, then open <code>localhost:8000/igloo.html</code> in Chrome, Edge, or Safari 26+.<br>Prototype. Models run through <a href="https://github.com/mlc-ai/web-llm">WebLLM</a> on WebGPU; weights come from Hugging Face and are cached by your browser. Voices come from <a href="https://github.com/hexgrad/kokoro">Kokoro</a>. Ratings, plays, coins and your profile are stored only in this browser.</div></footer>
 
 <div class="end" id="end" role="dialog" aria-modal="true" aria-labelledby="endT"><div class="endc" id="endc">
   <div class="kick" id="endK"></div><div class="big" id="endT"></div><p class="lede" id="endP" style="margin:0"></p>
-  <div id="endScore"></div><div class="mchips" id="endMedals"></div><div id="endNext" style="width:100%"></div>
+  <div id="endScore"></div><div id="endCoins"></div><div class="small" id="endChallenge" hidden></div><div class="mchips" id="endMedals"></div><div id="endNext" style="width:100%"></div>
   <div><div class="small">Rate this cart</div><div class="rate" id="rate"></div></div>
-  <div class="row" style="justify-content:center"><button class="go" id="again">Play again</button><a href="#portal"><button class="ghost" tabindex="-1">Front page</button></a></div>
+  <div class="row" style="justify-content:center"><button class="go" id="again">Play again</button><button type="button" class="ok" id="endShare">Challenge a friend</button><a href="#portal"><button class="ghost" tabindex="-1">Front page</button></a></div>
 </div></div>
 <div class="toast" id="toast"></div>
 <div class="mtoasts" id="mtoasts" aria-live="polite"></div>
 <div class="dlg" id="onb" hidden role="dialog" aria-modal="true"><div class="panel onbp" id="onbBody"></div></div>
 <div class="dlg" id="shareDlg" hidden role="dialog" aria-modal="true" aria-labelledby="shareDlgT"><div class="panel"><h4 id="shareDlgT">Copy this link</h4><textarea id="shareDlgIn" rows="4" readonly style="font:12px/1.4 ui-monospace,Menlo,monospace"></textarea><div class="row" style="margin-top:8px"><button type="button" class="sm" id="shareDlgClose">Done</button></div></div></div>
 <div class="dlg" id="cacheDlg" hidden role="dialog" aria-modal="true" aria-labelledby="cacheDlgT"><div class="panel" style="display:grid;gap:10px"><h4 id="cacheDlgT" style="margin:0">Model storage &amp; cache</h4><div id="cacheBody"></div><div class="row"><button type="button" class="sm" id="cacheClose">Done</button></div></div></div>
-<div class="dlg" id="localDlg" hidden role="dialog" aria-modal="true" aria-labelledby="localDlgT"><div class="panel" style="display:grid;gap:10px"><h4 id="localDlgT" style="margin:0">Local OpenAI-compatible server</h4><p class="small" style="margin:0">Point Cartridge Zone at Ollama (<code>http://localhost:11434/v1</code>) or LM Studio (<code>http://localhost:1234/v1</code>). Works even without WebGPU. Enable CORS on your server (e.g. <code>OLLAMA_ORIGINS=*</code>).</p><div><label for="locUrl">Base URL</label><input id="locUrl" placeholder="http://localhost:11434/v1"></div><div><label for="locModel">Model name (leave blank to auto-pick)</label><input id="locModel" placeholder="llama3.2"></div><div><label for="locKey">API key (optional)</label><input id="locKey" type="password" placeholder="Optional"></div><div class="small" id="locStatus"></div><div class="row"><button type="button" class="ghost sm" id="locTest">Test &amp; list models</button><button type="button" class="go sm" id="locSave">Save &amp; connect</button><button type="button" class="sm" id="locClose">Cancel</button></div></div></div>
+<div class="dlg" id="localDlg" hidden role="dialog" aria-modal="true" aria-labelledby="localDlgT"><div class="panel" style="display:grid;gap:10px"><h4 id="localDlgT" style="margin:0">Local OpenAI-compatible server</h4><p class="small" style="margin:0">Point Igloo at Ollama (<code>http://localhost:11434/v1</code>) or LM Studio (<code>http://localhost:1234/v1</code>). Works even without WebGPU. Enable CORS on your server (e.g. <code>OLLAMA_ORIGINS=*</code>).</p><div><label for="locUrl">Base URL</label><input id="locUrl" placeholder="http://localhost:11434/v1"></div><div><label for="locModel">Model name (leave blank to auto-pick)</label><input id="locModel" placeholder="llama3.2"></div><div><label for="locKey">API key (optional)</label><input id="locKey" type="password" placeholder="Optional"></div><div class="small" id="locStatus"></div><div class="row"><button type="button" class="ghost sm" id="locTest">Test &amp; list models</button><button type="button" class="go sm" id="locSave">Save &amp; connect</button><button type="button" class="sm" id="locClose">Cancel</button></div></div></div>
+<div class="dlg setup" id="setupDlg" hidden role="dialog" aria-modal="true" aria-labelledby="setupT"><div class="setupc" id="setupBody"></div></div>
+<div class="dlg" id="pairDlg" hidden role="dialog" aria-modal="true" aria-labelledby="pairT"><form class="panel" id="pairForm" style="display:grid;gap:10px"><h4 id="pairT" style="margin:0">Pair with your computer</h4><p class="small" id="pairP" style="margin:0">On your computer, open Igloo, go to <b>Console</b> and press <b>Pair a device</b>. Type the six digits it shows.</p><label>Code<input id="pairCode" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123456" style="font:700 28px/1.2 ui-monospace,Menlo,monospace;letter-spacing:.2em;text-align:center"></label><label>Name for this device<input id="pairName" maxlength="40"></label><p class="small" id="pairStatus" role="status" style="margin:0;min-height:1.3em"></p><div class="row"><button type="submit" class="go sm" id="pairGo">Pair</button><button type="button" class="ghost sm" id="pairClose">Not now</button></div></form></div>
 <div class="dlg" id="confirmDlg" hidden role="dialog" aria-modal="true" aria-labelledby="confirmT"><div class="panel" style="display:grid;gap:12px"><h4 id="confirmT" style="margin:0">Confirm</h4><p class="small" id="confirmP" style="margin:0"></p><div class="row"><button type="button" class="go sm" id="confirmOk">Restore profile</button><button type="button" class="ghost sm" id="confirmNo">Cancel</button></div></div></div>
 
 <script type="module" id="app">
@@ -418,6 +539,8 @@ const progress = await cartridge.load("slot1");</code></pre>
 /*RULES*/
 /*CARTS*/
 /*FORMAT*/
+/*MODELS*/
+/*META*/
 /*APP*/
 /*EDITOR*/
 /*GAMES*/
@@ -425,6 +548,11 @@ const progress = await cartridge.load("slot1");</code></pre>
 /*SHELF*/
 /*PLAYER*/
 /*DISCOVER*/
+/*CONSOLE*/
+/*VOICE*/
+/*WIZARD*/
+/*CLUB*/
+/*STATION*/
 /*INIT*/
 }
 </script>

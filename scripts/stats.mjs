@@ -8,7 +8,7 @@ const repo = process.env.GITHUB_REPOSITORY || "cpaik/cartridge-zone";
 const token = process.env.GITHUB_TOKEN || "";
 const headers = {
   Accept: "application/vnd.github+json",
-  "User-Agent": "cartridge-zone-stats",
+  "User-Agent": "igloo-stats",
   ...(token ? {Authorization: `Bearer ${token}`} : {})
 };
 

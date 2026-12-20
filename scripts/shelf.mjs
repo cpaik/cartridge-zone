@@ -67,7 +67,7 @@ if (kind === "cart"){
   const colors = hexes.length === 3 ? hexes : ["#1a1d2b", "#7c5cff", "#b6f23a"];
   const id = `g-${slug(gtitle)}-${issue.number}`;
   item = {id, type:"game", title:gtitle, author:credit, login, blurb:clean(f["one-line pitch"], 160), genre, tags, motif, colors, issue:issue.number, path:`community/games/${id}.html`, html};
-  const usesApi = /v1\/chat\/completions|cartridge\.(chat|stream|json|classify)|baseURL/.test(html);
+  const usesApi = /v1\/chat\/completions|(?:igloo|cartridge)\.(chat|stream|json|classify)|baseURL/.test(html);
   const usesCdn = /https:\/\/(cdn\.jsdelivr\.net|unpkg\.com|esm\.sh|cdnjs\.cloudflare\.com|fonts\.googleapis\.com)\//i.test(html);
   say(`**Looks good.** “${gtitle}” is ${(Buffer.byteLength(html) / 1024).toFixed(1)} KB${usesApi ? " and calls the model API" : ", though it doesn't seem to call the model API"}.`, "", usesCdn ? "It loads scripts/styles from allowed public CDNs and runs sandboxed with `connect-src 'none'`." : "It will run in **strict offline** sandbox mode with zero network access.");
 }

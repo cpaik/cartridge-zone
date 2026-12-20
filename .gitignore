@@ -1,1 +1,5 @@
 shelf-comment.md
+node_modules/
+desktop/vendor/
+desktop/stage/
+desktop/dist/
