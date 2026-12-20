@@ -314,19 +314,23 @@ if (typeof module !== "undefined") module.exports = Core;
     $("#q").disabled = $("#send").disabled = $("#hold").disabled = busy || over;
     $("#q").placeholder = over ? "The job is over." : busy ? "They're moving…" : `Talk to ${st.dress.crew.map(c => c.name).join(", ")}. One message is one beat.`;
   }
-  /* One beat. Each crew member is asked in turn, sees only their own view, and answers before anything moves. */
+  /* One beat. Each crew member sees only their own view and answers before anything moves, so nobody's answer can
+     depend on another's. On the desktop app the three are asked at once (its engine answers several requests side by
+     side); a model in the browser takes one request at a time, so there they are asked in turn. */
+  const atOnce = info.provider === "local" || info.provider === "desktop";
   async function beat(msg){
     if (busy || st.over) return; busy = true; render();
     try {
       msg = Core.txt(msg, 400); if (msg){ st.radio.push({who: "you", text: msg}); log("you", msg, "You"); $("#q").value = ""; }
-      const acts = [];
-      for (let i = 0; i < 3; i++){
-        if (st.crew[i].status !== "in"){ acts.push(null); continue; }
+      const one = async i => {
+        if (st.crew[i].status !== "in") return null;
         let a = null;
         if (!noModel) try { a = Core.cleanAct(await ai.json([{role: "system", content: Core.persona(st, i)}, {role: "user", content: Core.view(st, i, msg)}], Core.actSchema(st), {temperature: 0.7, max_tokens: 160}), st); } catch {}
-        if (!a) a = Core.plainAct(st, i, msg);
-        acts.push(a); if (a.say) log("c" + i, a.say, Core.whoName(st, i));
-      }
+        return a || Core.plainAct(st, i, msg);
+      };
+      let acts = [];
+      if (atOnce) acts = await Promise.all([0, 1, 2].map(one)); else for (let i = 0; i < 3; i++) acts.push(await one(i));
+      acts.forEach((a, i) => { if (a && a.say) log("c" + i, a.say, Core.whoName(st, i)); });
       for (const e of Core.step(st, acts)) log(e.kind, e.t);
       if (st.over) await showEnd(false);
     } finally { busy = false; render(); save(); if (!st.over) $("#q").focus(); }

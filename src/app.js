@@ -149,22 +149,22 @@ async function checkCache(){
 function createLocalEngine(cfg){
   const base = String(cfg.url || "http://localhost:11434/v1").replace(/\/+$/, "");
   const hdrs = () => ({"Content-Type":"application/json", ...(cfg.key ? {Authorization:"Bearer " + cfg.key} : {})});
-  let ctrl = null;
+  const live = new Set();   // several requests can be in flight at once (a game asking three characters the same thing)
   return {
     isLocal:true,
-    interruptGenerate(){ try { ctrl?.abort(); } catch {} ctrl = null; },
+    interruptGenerate(){ for (const c of live) try { c.abort(); } catch {} live.clear(); },
     chat:{completions:{
       async create(req){
-        ctrl = new AbortController();
+        const ctrl = new AbortController(); live.add(ctrl);
         const body = {...req, model:cfg.model || S.localModel || "llama3.2"};
         if (!cfg.station && body.response_format?.type === "json_object" && body.response_format.schema){   // the desktop app translates the schema itself; other servers get plain JSON mode
           body.response_format = {type:"json_object"};
         }
         const t0 = performance.now();
-        const res = await fetch(base + "/chat/completions", {method:"POST", headers:hdrs(), body:JSON.stringify(body), signal:ctrl.signal});
-        if (!res.ok){ const t = await res.text(); let j = null; try { j = JSON.parse(t).error; } catch {} throw Object.assign(new Error(cfg.station && j?.message ? j.message : `Local server ${res.status}: ${t.slice(0, 140)}`), {status:res.status, code:j?.code}); }
+        let res; try { res = await fetch(base + "/chat/completions", {method:"POST", headers:hdrs(), body:JSON.stringify(body), signal:ctrl.signal}); } catch (e) { live.delete(ctrl); throw e; }
+        if (!res.ok){ live.delete(ctrl); const t = await res.text(); let j = null; try { j = JSON.parse(t).error; } catch {} throw Object.assign(new Error(cfg.station && j?.message ? j.message : `Local server ${res.status}: ${t.slice(0, 140)}`), {status:res.status, code:j?.code}); }
         if (!req.stream){
-          const j = await res.json(); ctrl = null; return j;
+          try { return await res.json(); } finally { live.delete(ctrl); }
         }
         const reader = res.body.getReader(), dec = new TextDecoder();
         return (async function*(){
@@ -185,7 +185,7 @@ function createLocalEngine(cfg){
             }
             const dt = Math.max(0.05, (performance.now() - t0) / 1000);
             if (!sawUsage) yield {choices:[], usage:{completion_tokens:toks, extra:{decode_tokens_per_s:toks / dt}}};   // servers that report usage themselves are not counted twice
-          } finally { ctrl = null; }
+          } finally { live.delete(ctrl); }
         })();
       }
     }}

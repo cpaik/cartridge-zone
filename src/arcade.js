@@ -108,10 +108,15 @@ const refreshGames = async () => { MY_GAMES = await GDB.all(); MY_GAMES.sort((a,
 const allGames = () => [...BUNDLED_GAMES.map(g => ({...g, bundled:true})), ...COMMUNITY_GAMES, ...MY_GAMES];
 
 /* ---------- the bridge: parent side ---------- */
-const BR = {frame:null, game:null, q:Promise.resolve(), running:null, calls:0, tokens:0, waiters:[], session:0, log:[]};
+const BR = {frame:null, game:null, live:0, queue:[], running:new Set(), calls:0, tokens:0, waiters:[], session:0, log:[]};
+/* How many of a game's requests run at once. A model in the page takes one at a time. The desktop app's engine answers a
+   few side by side, which is what lets a game ask three characters the same question without tripling the wait. */
+const bridgeLanes = () => !MOCK && S.loaded === "local" && ST.on ? 3 : 1;
+function bridgeTake(){ return new Promise(r => { const go = () => { BR.live++; r(); }; BR.live < bridgeLanes() ? go() : BR.queue.push(go); }); }
+function bridgeGive(){ BR.live = Math.max(0, BR.live - 1); const next = BR.queue.shift(); if (next) next(); }
 function stopGame(){
   BR.session++;
-  if (BR.running != null){ try { S.engine?.interruptGenerate(); } catch {} BR.running = null; }
+  if (BR.running.size){ try { S.engine?.interruptGenerate(); } catch {} BR.running.clear(); }
   BR.waiters.splice(0).forEach(r => r(false));
   if (BR.frame){ BR.frame.remove(); BR.frame = null; }
   showGameGate(false);
@@ -192,9 +197,9 @@ async function bridgeHandle(m, reply, sess){
   if (m.path === "speak"){ const b = m.body || {}; return reply("done", {spoken:await sayLine(String(b.text ?? ""), {character:BR.game?.title, speech:{voice:String(b.voice || ""), speed:clamp(+b.speed || 1, 0.7, 1.3)}})}); }
   if (m.path !== "chat") return reply("error", {status:404, message:"Unknown endpoint"});
   let req; try { req = cleanChat(m.body); } catch (e) { logBridge({path:"chat", ms:0, err:e.message, req:m.body}); return reply("error", e); }
-  BR.q = BR.q.then(async () => {
+  bridgeTake().then(async () => {
     if (sess !== BR.session) return;
-    BR.running = m.id; BR.calls++;
+    BR.running.add(m.id); BR.calls++;
     const t0 = performance.now(); let outTxt = "", outTok = 0;
     try {
       if (!MOCK){ const ok = await waitRuntime(sess); if (!ok || sess !== BR.session) return; }
@@ -231,8 +236,8 @@ async function bridgeHandle(m, reply, sess){
       logBridge({path:"chat", stream:!!req.stream, json:!!req.response_format, ms:Math.round(performance.now() - t0), tokens:outTok, req:req.messages, err:String(e?.message || e)});
       reply("error", {status:500, message:String(e?.message || e)});
     }
-    finally { if (BR.running === m.id) BR.running = null; renderGameStats(); }
-  });
+    finally { BR.running.delete(m.id); renderGameStats(); }
+  }).finally(bridgeGive);
 }
 /* The Newgrounds.io-style API: player, medals, scoreboards and save slots, kept per game in this browser. */
 function gameData(id){ return DB.gameData[id] = DB.gameData[id] || {medals:{}, scores:{}, saves:{}}; }
@@ -263,7 +268,7 @@ function gameApi(path, b){
 addEventListener("message", e => {
   if (!BR.frame || e.source !== BR.frame.contentWindow) return;
   const m = e.data; if (!m || m.cz !== 1) return;
-  if (m.abort){ if (BR.running === m.abort) try { S.engine?.interruptGenerate(); } catch {} return; }
+  if (m.abort){ if (BR.running.has(m.abort)) try { S.engine?.interruptGenerate(); } catch {} return; }
   const win = e.source, sess = BR.session;
   bridgeHandle(m, (type, data) => { if (sess !== BR.session || !BR.frame) return; try { win.postMessage(type === "error" ? {cz:1, id:m.id, type, error:{status:data.status || 500, message:data.message || String(data)}} : {cz:1, id:m.id, type, data}, "*"); } catch {} }, sess);
 });

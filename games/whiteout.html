@@ -301,6 +301,21 @@ Write:
     st.over = {accused: s, right, grade, score, proof: p}; return st.over;
   }
   /* With everything known, who has no proven alibi for the hour? Must be exactly the culprit. (Used by tests.) */
+  /* Did the suspect say what their page says? Played by a real model, one refused to change a story the game had just
+     broken ("I'm not changing my story") while the notebook recorded that they had. So what was said is checked against
+     the page: nothing off it, and after a confrontation that lands, the new account of the hour itself. If it fails, the
+     page speaks for them in plain words. */
+  function keptTo(st, s, said, stance){
+    const must = stance === "confess" || stance === "shift";
+    if (!Array.isArray(said)) return !must;
+    let hit = false;
+    for (const x of said.slice(0, 4)){
+      const t = SLOTS.indexOf(x?.slot), loc = st.dress.locs.findIndex(l => l.name === x?.where); if (t < 0 || loc < 0) continue;
+      if (stated(st, s, t).loc !== loc) return false;
+      if (t === st.sk.c) hit = true;
+    }
+    return !must || hit;
+  }
   function solve(sk){
     const safe = new Set();
     for (const s of [0, 1, 2, 3, 4]) if (s !== sk.K && together(sk, s, sk.c).some(o => o !== sk.K)) safe.add(s);
@@ -318,7 +333,7 @@ Write:
     return {text: pre + ts.map(t => acct(st, s, t).replace(/^(.+?): in/, "At $1 I was in")).join(" "), said: ts.map(t => ({slot: SLOTS[t], where: st.dress.locs[stated(st, s, t).loc].name}))};
   }
   const SCHEMA_SAID = st => ({type: "object", properties: {said: {type: "array", maxItems: 4, items: {type: "object", properties: {slot: {type: "string", enum: SLOTS}, where: {type: "string", enum: st.dress.locs.map(l => l.name)}}, required: ["slot", "where"]}}}, required: ["said"]});
-  return {SLOTS, TIME, THEMES, skeleton, together, clueList, fallbackDress, SCHEMA_A, SCHEMA_B, SYS_WRITER, promptA, promptB, checkA, checkB, mergeDress, newCase, stated, sheet, STANCE, record, conflicts, against, confront, settle, search, proof, accuse, solve, plain, SCHEMA_SAID, claimId, first, txt};
+  return {SLOTS, TIME, THEMES, skeleton, together, clueList, fallbackDress, SCHEMA_A, SCHEMA_B, SYS_WRITER, promptA, promptB, checkA, checkB, mergeDress, newCase, stated, sheet, STANCE, record, keptTo, conflicts, against, confront, settle, search, proof, accuse, solve, plain, SCHEMA_SAID, claimId, first, txt};
 })();
 if (typeof module !== "undefined") module.exports = Core;
 </script>
@@ -413,7 +428,7 @@ if (typeof module !== "undefined") module.exports = Core;
       text = text.trim();
       if (text){ const r = await ai.json([{role: "system", content: "You take notes for a detective. From the statement, list each hour for which the speaker says where THEY THEMSELVES were. Only what is actually stated. Return JSON."}, {role: "user", content: `${name(s)} said: "${text.slice(0, 1500)}"`}], Core.SCHEMA_SAID(st), {temperature: 0, max_tokens: 200}); said = r?.said; }
     } catch (e) { text = ""; }
-    if (!text){ const f = Core.plain(st, s, userLine, stance); text = f.text; said = f.said; body.textContent = text; }
+    if (!text || !Core.keptTo(st, s, said, stance)){ const f = Core.plain(st, s, userLine, stance); text = f.text; said = f.said; body.textContent = text; }
     st.talks[s].push({role: "user", content: userLine}, {role: "assistant", content: text}); if (st.talks[s].length > 40) st.talks[s].splice(0, 2);
     return Core.record(st, s, said);
   }
@@ -439,7 +454,7 @@ if (typeof module !== "undefined") module.exports = Core;
   }
   const verdict = s => act(async () => {
     const o = Core.accuse(st, s), sk = st.sk, d = st.dress, p = log("them big", "");
-    const facts = `Place: ${d.setting}\nCrime: ${d.crime}\nThe truth: ${name(sk.K)} (${d.people[sk.K].role}) did it in ${room(sk.Lc)} at ${Core.SLOTS[sk.c]}, using ${d.method}, because ${d.why.replace(/^because\s*/i, "")}. ${name(sk.R)} had lied only to hide that they were ${d.secret}.\nThe detective accused: ${name(s)}.`;
+    const facts = `Place: ${d.setting}\nCrime: ${d.crime}\nThe truth: ${name(sk.K)} (${d.people[sk.K].role}) did it in ${room(sk.Lc)} at ${Core.SLOTS[sk.c]}, using ${d.method}, because ${d.why.replace(/^because\s*/i, "")}. ${name(sk.R)} had lied only to hide that they were ${d.secret}${st.saw ? `, and is the witness: ${Core.first(st, sk.R)} ${d.sighting}` : ""}.\nThe only people there: ${d.people.map(x => x.name).join(", ")}, and the detective, who has no name. Invent no one else and no new evidence.\nThe detective accused: ${name(s)}.`;
     const how = {airtight: "The accusation is right and the proof is complete: both of the culprit's stories were broken and a witness places them at the scene. Write the culprit's composure failing and a short confession in their own voice.", solid: "The accusation is right and there is real evidence, though not all of it. The culprit denies it but everyone in the room can see it is true. They are held for the plane.", hunch: "The accusation is right but the detective proved almost nothing. The culprit laughs it off; they will be questioned on the mainland, and may walk.", wrong: "The accusation is wrong. Write the accused's shock and anger, then, in a final paragraph set weeks later, how the truth came out."}[o.grade];
     let text = "";
     if (!noModel) try { for await (const piece of ai.stream([{role: "system", content: "You write the final scene of a detective story. Third person, past tense, 120 to 180 words, concrete and restrained. No moralising, no headings."}, {role: "user", content: facts + "\n\n" + how}], {temperature: 0.8, max_tokens: 420})){ text += piece; p.textContent = text; $("#log").scrollTop = 1e9; } } catch {}

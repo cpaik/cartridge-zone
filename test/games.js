@@ -81,6 +81,20 @@ console.log("Running Studio game tests...");
     assert.ok(!/[<>]/.test(cleaned.title)); assert.ok(cleaned.crime.length <= 300);
     assert.equal(W.checkB({opening: "x", motives: ["a"], gossip: [], clues: {}}), null);
   });
+  test("whiteout: a suspect who doesn't say what their page says is spoken for", () => {
+    const sk = W.skeleton(77), st = W.newCase(sk, W.fallbackDress(sk)), room = i => st.dress.locs[i].name, at = (t, loc) => ({slot: W.SLOTS[t], where: room(loc)});
+    // an ordinary answer: on the page, or about nothing in particular
+    assert.ok(W.keptTo(st, sk.I2, [at(sk.c, sk.pos[sk.I2][sk.c])], "calm")); assert.ok(W.keptTo(st, sk.I2, [], "calm")); assert.ok(W.keptTo(st, sk.I2, null, "calm"));
+    assert.ok(!W.keptTo(st, sk.K, [at(sk.c, sk.Lc)], "calm"), "the culprit blurting out the truth is not passed on");
+    assert.ok(!W.keptTo(st, sk.I2, [at(0, (sk.pos[sk.I2][0] + 1) % 5)], "calm"), "nor is an hour that isn't in their account");
+    // the liar, shown something that breaks the lie: the game has moved on, and they must have too
+    W.settle(st, sk.R, "confess");
+    assert.ok(!W.keptTo(st, sk.R, [], "confess"), "'I'm not changing my story' is not coming clean");
+    assert.ok(!W.keptTo(st, sk.R, [at(sk.c, sk.La)], "confess"), "nor is repeating the lie"); assert.ok(!W.keptTo(st, sk.R, null, "confess"));
+    assert.ok(W.keptTo(st, sk.R, [at(sk.c, sk.Lb)], "confess"));
+    const f = W.plain(st, sk.R, "explain", "confess"); assert.ok(W.keptTo(st, sk.R, f.said, "confess"), "the plain words that replace it always pass");
+    W.settle(st, sk.K, "shift"); assert.ok(W.keptTo(st, sk.K, [at(sk.c, sk.lies[1])], "shift")); assert.ok(!W.keptTo(st, sk.K, [at(sk.c, sk.lies[0])], "shift"));
+  });
 }
 
 /* ---------- Hearthkeeper ---------- */
@@ -129,6 +143,33 @@ console.log("Running Studio game tests...");
       if (season(s, st => ({hands: Object.fromEntries(K.WORKS.map((w, i) => [w, Math.floor(K.hands(st) / 7) + (i < K.hands(st) % 7 ? 1 : 0)])), choice: "share"})).over.won) even++;
     }
     assert.ok(good / N >= 0.9, "careful " + good); assert.ok(idle / N <= 0.05, "idle " + idle); assert.ok(even / N <= 0.2, "even " + even);
+  });
+  test("hearthkeeper: a promise of hands is kept or broken by counting, whatever the model says", () => {
+    const st = K.newGame(K.setup(11), K.fallbackDress());
+    // "three hands on your people's work", to the Hunters' councillor: the first real model to play ruled this broken with four on the hunt
+    const p = K.heard(st, 0, {promise: true, what: "at least three hands on your people's work", work: "theirs", hands: 3, sway: "won_over"}).promise;
+    assert.ok(K.counted(p)); assert.match(K.promiseCount(st, p), /at least 3 hands on hunting and fishing/);
+    assert.ok(!K.planSchema(st).properties.promises, "the model is not asked about a promise the code can count");
+    assert.ok(!/p1:/.test(K.decreePrompt(st, "hunt")));
+    assert.equal(K.cleanPlan({hands: {hunt: 4, fuel: 3}, promises: [{id: "p1", kept: false}]}, st).promises.p1, true, "kept, though the model said otherwise");
+    assert.equal(K.cleanPlan({hands: {hunt: 2, fuel: 5}, promises: [{id: "p1", kept: true}]}, st).promises.p1, false, "broken, though the model said otherwise");
+    // a faction with two kinds of work: either counts
+    const q = K.heard(st, 1, {promise: true, what: "two for the stokers", work: "theirs", hands: 2, sway: "unmoved"}).promise;
+    assert.equal(K.cleanPlan({hands: {hunt: 3, fuel: 1, repair: 1}}, st).promises[q.id], true);
+    // a named kind of work, and a promise that isn't about hands at all
+    const r = K.heard(st, 3, {promise: true, what: "two on watch", work: "guard", hands: 2, sway: "unmoved"}).promise;
+    assert.equal(K.cleanPlan({hands: {hunt: 3, scout: 5}}, st).promises[r.id], false, "scouts are not a watch");
+    const w = K.heard(st, 2, {promise: true, what: "let the strangers in", work: "none", hands: 0, sway: "unmoved"}).promise;
+    assert.ok(!K.counted(w)); assert.deepEqual(K.planSchema(st).properties.promises.items.properties.id.enum, [w.id], "only that one is left to the model's reading");
+    for (const bad of [{work: "win", hands: 3}, {work: "hunt", hands: "lots"}, {work: "hunt", hands: -4}, {}]){ const s2 = K.newGame(K.setup(12), K.fallbackDress()); assert.ok(!K.counted(K.heard(s2, 0, {promise: true, what: "x y", ...bad}).promise)); }
+  });
+  test("hearthkeeper: what the model writes is tidied before it is shown", () => {
+    assert.equal(K.spoken('Mara Voss: Cold slows the fish.', "Mara Voss"), "Cold slows the fish.");
+    assert.equal(K.spoken('Mara (the Hunters): "Count the stores."', "Mara Voss"), "Count the stores.");
+    assert.equal(K.spoken("Marauders took the nets.", "Mara Voss"), "Marauders took the nets.", "a word that only starts like the name is left alone");
+    assert.equal(K.spoken("A (b+c: We wait.", "A (b+c"), "We wait.", "a name is never read as a pattern");
+    const d = K.checkDress({name: "Grey Drift", about: "the settlement is a wind-scoured ring of huts.", council: K.fallbackDress().council});
+    assert.equal(d.about, "a wind-scoured ring of huts.");
   });
   test("hearthkeeper: promises are written down once, fall due with the next order, and move trust both ways", () => {
     const st = K.newGame(K.setup(21), K.fallbackDress());

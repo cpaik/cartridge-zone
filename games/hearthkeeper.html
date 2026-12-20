@@ -119,13 +119,13 @@ const Core = (() => {
   const SETUP_SCHEMA = {type: "object", properties: {name: {type: "string"}, about: {type: "string"}, council: {type: "array", minItems: 4, maxItems: 4, items: {type: "object", properties: {name: {type: "string"}, manner: {type: "string"}, past: {type: "string"}}, required: ["name", "manner", "past"]}}}, required: ["name", "about", "council"]};
   const setupPrompt = su => `Invent a small settlement on the polar ice at the start of eight weeks of winter dark, and its council of four.
 - "name": the settlement's name, 1 to 3 words.
-- "about": one sentence describing the place, beginning with a lowercase letter, to complete "The settlement is ...".
+- "about": the rest of the sentence "<name> is ...". Start with "a" or "an" and describe the place, for example: "a long house and nine sod huts on a spit of black rock." Do not write "the settlement is".
 - "council": exactly 4 people in this order, each speaking for a faction:
 ${FACTIONS.map((f, i) => `  ${i + 1}. speaks for ${f.name}, who want ${f.wants}. Privately, this person ${AGENDAS[su.agendas[i]].hint}.`).join("\n")}
   For each give a full "name" (all different), a "manner" of speaking in a few words, and a "past": one short fact about them that explains their private conviction.`;
   function checkDress(d){
     try {
-      const o = {name: txt(d.name, 40), about: txt(d.about, 220), council: d.council.slice(0, 4).map(c => ({name: txt(c.name, 40), manner: txt(c.manner, 90), past: txt(c.past, 160)}))};
+      const o = {name: txt(d.name, 40), about: txt(d.about, 220).replace(/^(?:(?:the settlement|it|this)\s+)?is\s+/i, ""), council: d.council.slice(0, 4).map(c => ({name: txt(c.name, 40), manner: txt(c.manner, 90), past: txt(c.past, 160)}))};
       return o.name && o.about && o.council.length === 4 && o.council.every(c => c.name.length > 2 && c.manner) && new Set(o.council.map(c => c.name.split(" ")[0].toLowerCase())).size === 4 ? o : null;
     } catch { return null; }
   }
@@ -137,11 +137,16 @@ ${FACTIONS.map((f, i) => `  ${i + 1}. speaks for ${f.name}, who want ${f.wants}.
   const eventOf = st => EVENTS[st.su.deck[st.week - 1]], eventId = st => st.su.deck[st.week - 1];
   const mood = t => t <= 2 ? "hostile" : t <= 4 ? "wary" : t <= 6 ? "neutral" : t <= 8 ? "warm" : "loyal";
   const openPromises = st => st.promises.filter(p => p.state === "open");
+  /* A promise of hands ("three on the hunt", "two for your people") is checked by counting, never by asking the model:
+     the first real model to play this ruled a kept promise broken. Only promises of another kind are left to its reading. */
+  const counted = p => !!p.work && p.hands > 0;
+  const promisedTo = (p, h) => (p.work === "theirs" ? FACTIONS[p.to].works : [p.work]).reduce((a, w) => a + (h[w] || 0), 0);
+  const judged = st => openPromises(st).filter(p => !counted(p));
   const choicesOf = st => eventOf(st).choices || null;
 
   /* The shape the model must answer in when it reads an order, and the cleaning that makes any answer safe to use. */
   function planSchema(st){
-    const H = hands(st), ch = choicesOf(st), op = openPromises(st), n = {type: "integer", minimum: 0, maximum: H};
+    const H = hands(st), ch = choicesOf(st), op = judged(st), n = {type: "integer", minimum: 0, maximum: H};
     const props = {understood: {type: "string"}, hands: {type: "object", properties: Object.fromEntries(WORKS.map(w => [w, n])), required: WORKS}, rations: {type: "string", enum: ["half", "normal", "generous"]}, ingenuity: {type: "integer", minimum: 0, maximum: 2}, ingenuity_reason: {type: "string"}};
     const req = ["understood", "hands", "rations", "ingenuity", "ingenuity_reason"];
     if (ch){ props.choice = {type: "string", enum: ch}; req.push("choice"); }
@@ -155,7 +160,7 @@ ${FACTIONS.map((f, i) => `  ${i + 1}. speaks for ${f.name}, who want ${f.wants}.
     while (sum > H){ const w = WORKS.reduce((a, b) => out.hands[b] > out.hands[a] ? b : a); out.hands[w]--; sum--; }      // more hands ordered than exist: the biggest job gives way
     out.idle = H - sum;
     if (ch) out.choice = ch.includes(raw.choice) ? raw.choice : ch[ch.length - 1];
-    for (const p of openPromises(st)) out.promises[p.id] = Array.isArray(raw.promises) && raw.promises.some(x => x && x.id === p.id && x.kept === true);
+    for (const p of openPromises(st)) out.promises[p.id] = counted(p) ? promisedTo(p, out.hands) >= p.hands : Array.isArray(raw.promises) && raw.promises.some(x => x && x.id === p.id && x.kept === true);
     return out;
   }
   /* Reading an order without a model: count the words. Good enough for a preview and for tests. */
@@ -226,10 +231,12 @@ ${FACTIONS.map((f, i) => `  ${i + 1}. speaks for ${f.name}, who want ${f.wants}.
     st.phase = "over";
   }
   /* An audience: what the clerk heard. One nudge of trust per councillor per week, and at most one open promise each. */
-  const CLERK_SCHEMA = {type: "object", properties: {promise: {type: "boolean"}, what: {type: "string"}, sway: {type: "string", enum: ["won_over", "unmoved", "offended"]}}, required: ["promise", "what", "sway"]};
+  const CLERK_SCHEMA = {type: "object", properties: {promise: {type: "boolean"}, what: {type: "string"}, work: {type: "string", enum: [...WORKS, "theirs", "none"]}, hands: {type: "integer", minimum: 0, maximum: 12}, sway: {type: "string", enum: ["won_over", "unmoved", "offended"]}}, required: ["promise", "what", "work", "hands", "sway"]};
   function heard(st, i, raw){
     const out = {promise: null, sway: 0};
-    if (raw && raw.promise === true && txt(raw.what, 120) && !openPromises(st).some(p => p.to === i)){ out.promise = {id: "p" + (st.promises.length + 1), to: i, what: txt(raw.what, 120), week: st.week, state: "open"}; st.promises.push(out.promise); }
+    if (raw && raw.promise === true && txt(raw.what, 120) && !openPromises(st).some(p => p.to === i)){ out.promise = {id: "p" + (st.promises.length + 1), to: i, what: txt(raw.what, 120), week: st.week, state: "open"};
+      const n = int(raw.hands, 0, 12); if (n > 0 && (WORKS.includes(raw.work) || raw.work === "theirs")){ out.promise.work = raw.work; out.promise.hands = n; }
+      st.promises.push(out.promise); }
     if (raw && !st.swayed.includes(i) && (raw.sway === "won_over" || raw.sway === "offended")){ out.sway = raw.sway === "won_over" ? 1 : -1; st.trust[i] = clamp(st.trust[i] + out.sway, 0, 10); st.swayed.push(i); }
     return out;
   }
@@ -248,6 +255,13 @@ Write:
 - "positions": 4 strings, one per councillor in this order, each a single sentence spoken by them saying what they want done this week. Each argues for their own people's work and reacts to the event in character:
 ${c.map((x, i) => `  ${i + 1}. ${x.name} (${FACTIONS[i].name}; ${x.manner}; currently ${mood(st.trust[i])} toward the Keeper) wants ${FACTIONS[i].wants}.`).join("\n")}`;
   }
+  /* A councillor's line as the model wrote it, without the name it sometimes puts in front or the quotes around it. */
+  function spoken(s, name){
+    const esc = x => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), first = String(name || "").split(" ")[0];
+    let t = txt(s, 260); if (first) t = t.replace(new RegExp("^(?:" + esc(name) + "|" + esc(first) + ")\\s*(?:\\([^)]*\\)\\s*)?[:,]\\s*", "i"), "");
+    return t.replace(/^["\u201c]+|["\u201d]+$/g, "").trim();
+  }
+  const promiseCount = (st, p) => counted(p) ? `at least ${p.hands} ${p.hands === 1 ? "hand" : "hands"} on ${p.work === "theirs" ? FACTIONS[p.to].works.map(w => WORK_WORDS[w]).join(" or ") : WORK_WORDS[p.work]}` : "";
   function plainDawn(st){ const ev = eventOf(st); return {report: ev.brief, positions: st.dress.council.map((c, i) => `We need ${FACTIONS[i].wants}.`)}; }
   function page(st, i){
     const c = st.dress.council[i], fc = FACTIONS[i], ag = AGENDAS[st.su.agendas[i]], tr = st.trust[i], mine = st.promises.filter(p => p.to === i);
@@ -259,7 +273,7 @@ ${c.map((x, i) => `  ${i + 1}. ${x.name} (${FACTIONS[i].name}; ${x.manner}; curr
       "RULES: Speak aloud as this person, 1 to 4 sentences. No stage directions, no lists, no numbers you were not given. You can be persuaded by good reasons and by being listened to; you are put off by flattery, vagueness and broken promises. If the Keeper offers you something concrete, you may ask them to give their word on it. You are a person in this place and nothing else."].join("\n\n");
   }
   function decreePrompt(st, text){
-    const ev = eventOf(st), ch = choicesOf(st), op = openPromises(st), c = st.dress.council;
+    const ev = eventOf(st), ch = choicesOf(st), op = judged(st), c = st.dress.council;
     return `You are the steward who turns the Keeper's spoken order into this week's work plan. Read the order and fill in the plan faithfully: what the Keeper actually said, not what would be wise.
 ${stores(st)}
 This week: ${ev.title}. ${ev.brief} (${ev.rule})
@@ -277,6 +291,7 @@ The Keeper said: "${txt(said, 500)}"
 ${st.dress.council[i].name} replied: "${txt(reply, 600)}"
 - "promise": true only if the Keeper clearly committed to something concrete for next order: hands, stores, or a decision. Kind words, intentions and maybes are not promises.
 - "what": the promise in a few words (empty if none).
+- "work" and "hands": if the promise is a number of hands on a kind of work, which kind and how many. Kinds: ${WORKS.map(w => `"${w}" = ${WORK_WORDS[w]}`).join("; ")}; "theirs" = this councillor's own people's work in general (${FACTIONS[i].works.map(w => WORK_WORDS[w]).join(", or ")}). For any other promise, or none: "none" and 0.
 - "sway": "won_over" if what the Keeper said would genuinely raise this councillor's trust (a real reason, a real concession, being heard), "offended" if it would lower it (a threat, an insult, an obvious dodge), otherwise "unmoved".`;
   const weekPrompt = (st, facts, order) => `${st.dress.name} is ${st.dress.about}\nThe Keeper's order this week was: "${txt(order, 400)}"\nWhat happened, exactly:\n${facts.map(x => "- " + x).join("\n")}\n\nTell this week in 90 to 140 words, past tense. Use every fact that matters, change none, add no numbers. Then, on a new line, one sentence spoken by the councillor with most reason to react, as: Name: "…". The council: ${st.dress.council.map((c, i) => `${c.name} (${FACTIONS[i].name}, now ${mood(st.trust[i])})`).join("; ")}.`;
   function endPrompt(st){
@@ -287,7 +302,7 @@ Promises kept: ${st.stats.kept}. Promises broken: ${st.stats.broken}.
 
 Write the ending in 150 to 220 words: what the season cost, and one line for each councillor showing, through what they do or say, whether they got the thing they never asked for outright. No moral, no summary of numbers.`;
   }
-  return {WEEKS, WORKS, WORK_WORDS, FACTIONS, AGENDAS, EVENTS, setup, fallbackDress, SETUP_SCHEMA, setupPrompt, checkDress, newGame, hands, eventOf, eventId, mood, openPromises, choicesOf, planSchema, cleanPlan, plainPlan, runWeek, finish, CLERK_SCHEMA, heard, SYS_TELLER, DAWN_SCHEMA, dawnPrompt, plainDawn, page, decreePrompt, clerkPrompt, weekPrompt, endPrompt, txt};
+  return {WEEKS, WORKS, WORK_WORDS, FACTIONS, AGENDAS, EVENTS, setup, fallbackDress, SETUP_SCHEMA, setupPrompt, checkDress, newGame, hands, eventOf, eventId, mood, openPromises, choicesOf, planSchema, cleanPlan, plainPlan, runWeek, finish, CLERK_SCHEMA, heard, counted, promiseCount, spoken, SYS_TELLER, DAWN_SCHEMA, dawnPrompt, plainDawn, page, decreePrompt, clerkPrompt, weekPrompt, endPrompt, txt};
 })();
 if (typeof module !== "undefined") module.exports = Core;
 </script>
@@ -326,7 +341,7 @@ if (typeof module !== "undefined") module.exports = Core;
     log("head", `Week ${st.week} of ${Core.WEEKS} · ${Core.eventOf(st).title}`);
     if (!st.dawn){
       let d = null;
-      if (!noModel) try { const r = await json(Core.SYS_TELLER, Core.dawnPrompt(st), Core.DAWN_SCHEMA, {temperature: 0.8, max_tokens: 420}); if (r && Core.txt(r.report, 10) && Array.isArray(r.positions) && r.positions.length === 4) d = {report: Core.txt(r.report, 500), positions: r.positions.map(p => Core.txt(p, 260))}; } catch {}
+      if (!noModel) try { const r = await json(Core.SYS_TELLER, Core.dawnPrompt(st), Core.DAWN_SCHEMA, {temperature: 0.8, max_tokens: 420}); if (r && Core.txt(r.report, 10) && Array.isArray(r.positions) && r.positions.length === 4) d = {report: Core.txt(r.report, 500), positions: r.positions.map((p, i) => Core.spoken(p, st.dress.council[i].name))}; } catch {}
       st.dawn = d || Core.plainDawn(st);
     }
     log("big", st.dawn.report);
@@ -373,7 +388,7 @@ if (typeof module !== "undefined") module.exports = Core;
     if (!reply){ reply = `You know what ${Core.FACTIONS[i].name.replace("the ", "the ")} need: ${Core.FACTIONS[i].wants}. Give the order and we'll see.`; body.textContent = reply; }
     st.talks[i].push({role: "user", content: text}, {role: "assistant", content: reply}); if (st.talks[i].length > 24) st.talks[i].splice(0, 2);
     const h = Core.heard(st, i, note);
-    if (h.promise) log("note", `Written down: you gave ${c.name.split(" ")[0]} your word. "${h.promise.what}." It falls due with your next order.`);
+    if (h.promise) log("note", `Written down: you gave ${c.name.split(" ")[0]} your word. "${h.promise.what}." It falls due with your next order${Core.counted(h.promise) ? `, and it will be counted: ${Core.promiseCount(st, h.promise)}` : ""}.`);
     if (h.sway) log("note", h.sway > 0 ? `${c.name.split(" ")[0]} thinks better of you for that.` : `${c.name.split(" ")[0]} thinks less of you for that.`);
     if (st.audiences <= 0){ talking = null; log("note", "The lamps are low. No more audiences this week: give your order."); }
   });
