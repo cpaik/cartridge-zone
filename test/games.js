@@ -81,6 +81,12 @@ console.log("Running Studio game tests...");
     assert.ok(!/[<>]/.test(cleaned.title)); assert.ok(cleaned.crime.length <= 300);
     assert.equal(W.checkB({opening: "x", motives: ["a"], gossip: [], clues: {}}), null);
   });
+  test("whiteout: a culprit who has gone silent names no more places", () => {
+    const sk = W.skeleton(77), st = W.newCase(sk, W.fallbackDress(sk));
+    assert.equal(W.keptTo(st, sk.K, [], "caught"), true); assert.equal(W.keptTo(st, sk.K, null, "caught"), true);
+    assert.equal(W.keptTo(st, sk.K, [{slot: W.SLOTS[sk.c], where: st.dress.locs[0].name}], "caught"), false);
+    for (const k of ["confess", "shift", "caught"]) assert.match(W.CUE[k], /^\(.+\)$/);
+  });
   test("whiteout: a draft that numbers a room or names a find by its label is tidied", () => {
     const sk = W.skeleton(31), house = W.fallbackDress(sk);
     const a = W.checkA({title: "Grey Cloister", setting: "A guesthouse above the pass.", crime: "At about 10 pm in room 4, the ledger was stolen; room 9 is not a room.",
@@ -89,6 +95,9 @@ console.log("Running Studio game tests...");
     const b = W.checkB({opening: "Snow.", motives: Array(5).fill("Debt."), gossip: Array(5).fill("Odd."), secret: "reading a letter", method: "a pry bar", why: "a debt", sighting: "saw someone leave",
       clues: {trace3: {name: "trace3", look: "A log sheet."}, traceR: {name: "TraceR.", look: "A cup."}, sealed: {name: "sealed", look: "Unbroken frost."}, herring: {name: "A silver lighter", look: "Engraved."}, link: {name: "Link", look: "Scratches."}}});
     assert.ok(b); assert.equal(b.clues.herring.name, "A silver lighter");
+    const c = W.checkB({opening: "Snow.", motives: Array(5).fill("Debt."), gossip: Array(5).fill("Odd."), secret: "I was ... plucking my eyebrows in the mirror.", method: "a pry bar.", why: "because she owed money", sighting: "I saw Elena leaving the engine room.",
+      clues: Object.fromEntries(["trace3", "traceR", "sealed", "herring", "link"].map(k => [k, {name: "A thing", look: "Seen."}]))});
+    assert.deepEqual([c.secret, c.method, c.why, c.sighting], ["plucking my eyebrows in the mirror", "a pry bar", "she owed money", "saw Elena leaving the engine room"]);
     for (const k of ["trace3", "traceR", "sealed", "link"]) assert.ok(!/^(trace|sealed|link)/i.test(b.clues[k].name) && b.clues[k].name.length > 5, k + " got a real name: " + b.clues[k].name);
   });
   test("whiteout: a suspect who doesn't say what their page says is spoken for", () => {

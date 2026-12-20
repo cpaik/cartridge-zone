@@ -187,10 +187,13 @@ Write:
       return ok ? o : null;
     } catch { return null; }
   }
+  /* A phrase the game drops into a sentence of its own ("I was <secret>. And afterwards I <sighting>."): the words the
+     sentence already has, an ellipsis copied from the instructions and a closing full stop are taken off. */
+  const phrase = (v, n, lead) => { let t = txt(v, n); if (lead) t = t.replace(lead, ""); return t.replace(/^[\s.\u2026]+/, "").replace(/[\s.]+$/, ""); };
   const FIND_NAMES = {trace3: "Something left behind", traceR: "Signs someone was here", sealed: "The door", herring: "A dropped belonging", link: "Marks of the work"};
   function checkB(b){
     try {
-      const o = {opening: txt(b.opening, 600), motives: b.motives.slice(0, 5).map(m => txt(m, 240)), gossip: b.gossip.slice(0, 5).map(m => txt(m, 240)), secret: txt(b.secret, 200), method: txt(b.method, 160), why: txt(b.why, 220), sighting: txt(b.sighting, 220), clues: {}};
+      const o = {opening: txt(b.opening, 600), motives: b.motives.slice(0, 5).map(m => txt(m, 240)), gossip: b.gossip.slice(0, 5).map(m => txt(m, 240)), secret: phrase(b.secret, 200, /^i\s+was\b/i), method: phrase(b.method, 160), why: phrase(b.why, 220, /^because\b/i), sighting: phrase(b.sighting, 220, /^i\b/i), clues: {}};
       for (const k of ["trace3", "traceR", "sealed", "herring", "link"]){
         const name = txt(b.clues[k].name, 60);
         o.clues[k] = {name: /^(trace ?3|trace ?r|sealed|herring|red herring|link)$/i.test(name.replace(/[."']/g, "")) ? FIND_NAMES[k] : name, look: txt(b.clues[k].look, 260)};   // a model sometimes gives the label back as the name
@@ -215,6 +218,9 @@ Write:
   const acct = (st, s, t) => { const a = stated(st, s, t); return `${SLOTS[t]}: in ${st.dress.locs[a.loc].name}, ${a.with.length ? "with " + a.with.map(i => st.dress.people[i].name).join(" and ") : "alone"}.`; };
 
   /* The page a suspect is played from. An innocent's page never contains who did it. */
+  const CUE = {confess: "(You are caught. You give in now: say where you really were at that hour and what you were doing, apologise, then say what you saw afterwards.)",
+    shift: "(You are caught out. You say you misspoke, and give your account of that hour as it now stands.)",
+    caught: "(You have nothing more to say until the plane comes, and you say only that.)"};
   function sheet(st, s, stance){
     const sk = st.sk, d = st.dress, p = d.people[s], isK = s === sk.K, isR = s === sk.R;
     const lines = [`You are playing ${p.name}, ${p.role}, in an interactive mystery. Place: ${d.setting}`, `The crime: ${d.crime} It happened in ${d.locs[sk.Lc].name} at about ${SLOTS[sk.c]}. A detective is questioning everyone.`, `How you talk: ${p.manner}.`,
@@ -312,6 +318,7 @@ Write:
      page speaks for them in plain words. */
   function keptTo(st, s, said, stance){
     const must = stance === "confess" || stance === "shift";
+    if (stance === "caught") return !(Array.isArray(said) && said.length);   // gone silent means no more places and hours
     if (!Array.isArray(said)) return !must;
     let hit = false;
     for (const x of said.slice(0, 4)){
@@ -338,7 +345,7 @@ Write:
     return {text: pre + ts.map(t => acct(st, s, t).replace(/^(.+?): in/, "At $1 I was in")).join(" "), said: ts.map(t => ({slot: SLOTS[t], where: st.dress.locs[stated(st, s, t).loc].name}))};
   }
   const SCHEMA_SAID = st => ({type: "object", properties: {said: {type: "array", maxItems: 4, items: {type: "object", properties: {slot: {type: "string", enum: SLOTS}, where: {type: "string", enum: st.dress.locs.map(l => l.name)}}, required: ["slot", "where"]}}}, required: ["said"]});
-  return {SLOTS, TIME, THEMES, skeleton, together, clueList, fallbackDress, SCHEMA_A, SCHEMA_B, SYS_WRITER, promptA, promptB, checkA, checkB, mergeDress, newCase, stated, sheet, STANCE, record, keptTo, conflicts, against, confront, settle, search, proof, accuse, solve, plain, SCHEMA_SAID, claimId, first, txt};
+  return {SLOTS, TIME, THEMES, skeleton, together, clueList, fallbackDress, SCHEMA_A, SCHEMA_B, SYS_WRITER, promptA, promptB, checkA, checkB, mergeDress, newCase, stated, sheet, STANCE, CUE, record, keptTo, conflicts, against, confront, settle, search, proof, accuse, solve, plain, SCHEMA_SAID, claimId, first, txt};
 })();
 if (typeof module !== "undefined") module.exports = Core;
 </script>
@@ -428,12 +435,13 @@ if (typeof module !== "undefined") module.exports = Core;
   async function speak(s, userLine, stance){
     const sys = Core.sheet(st, s, Core.STANCE[stance]), hist = st.talks[s].slice(-16), p = log("them", ""), who = el("b", "", name(s) + ": "), body = el("span"); p.append(who, body);
     let text = "", said = null;
-    /* An ordinary answer needs no working out, and neither does the note-taking: both are asked for straight away
-       (reasoning_effort "none"). A suspect whose story has just been broken has to change it correctly, so there the
-       model is left to think. */
-    const quick = stance === "confess" || stance === "shift" ? {} : {reasoning_effort: "none"};
+    /* A suspect's answer needs no working out, and neither does the note-taking: both are asked for straight away
+       (reasoning_effort "none"). When the story has to change, the question carries the turn as a stage direction the
+       player never sees. Without it a model that has said "I was in the lounge" three times says it a fourth: measured
+       on a Studio model, one confession in three without the cue, three in three with it. */
+    const quick = {reasoning_effort: "none"}, cue = Core.CUE[stance] ? " " + Core.CUE[stance] : "";
     if (!noModel) try {
-      for await (const piece of ai.stream([{role: "system", content: sys}, ...hist, {role: "user", content: userLine}], {temperature: 0.8, max_tokens: 260, ...quick})){ text += piece; body.textContent = text; $("#log").scrollTop = 1e9; }
+      for await (const piece of ai.stream([{role: "system", content: sys}, ...hist, {role: "user", content: userLine + cue}], {temperature: 0.8, max_tokens: 260, ...quick})){ text += piece; body.textContent = text; $("#log").scrollTop = 1e9; }
       text = text.trim();
       if (text){ const r = await ai.json([{role: "system", content: "You take notes for a detective. From the statement, list each hour for which the speaker says where THEY THEMSELVES were. Only what is actually stated. Return JSON."}, {role: "user", content: `${name(s)} said: "${text.slice(0, 1500)}"`}], Core.SCHEMA_SAID(st), {temperature: 0, max_tokens: 200, reasoning_effort: "none"}); said = r?.said; }
     } catch (e) { text = ""; }
