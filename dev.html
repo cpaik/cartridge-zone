@@ -2633,6 +2633,8 @@ function cleanChat(b, B = liveBudget()){
     presence_penalty:n(b.presence_penalty, -2, 2, 0), frequency_penalty:n(b.frequency_penalty, -2, 2, 0)};
   if (b.stop) req.stop = (Array.isArray(b.stop) ? b.stop : [b.stop]).slice(0, 4).map(String);
   if (b.seed != null && Number.isFinite(+b.seed)) req.seed = +b.seed;
+  // how hard a reasoning model should think about this one request; only the desktop app's engine knows the word
+  if (S.loaded === "local" && ST.on && ["none", "minimal", "low", "medium", "high"].includes(b.reasoning_effort)) req.reasoning_effort = b.reasoning_effort;
   const rf = b.response_format;
   if (rf && (rf.type === "json_object" || rf.type === "json_schema")){ const schema = rf.schema || rf.json_schema?.schema; req.response_format = {type:"json_object", ...(schema ? {schema:typeof schema === "string" ? schema : JSON.stringify(schema)} : {})}; }
   if (b.stream){ req.stream = true; req.stream_options = {include_usage:true}; }

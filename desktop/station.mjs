@@ -60,7 +60,10 @@ export const lanAddresses = () => Object.entries(os.networkInterfaces()).flatMap
 
 /* Turn what a game sent into what the model server expects. Games written for the in-browser runtime send WebLLM's
    dialect (a JSON schema as a string, extra_body.enable_thinking); everything else speaks plain OpenAI. */
-const PASS = ["messages", "max_tokens", "max_completion_tokens", "temperature", "top_p", "top_k", "min_p", "presence_penalty", "frequency_penalty", "repeat_penalty", "seed", "stop", "stream", "response_format", "tools", "tool_choice"];
+const PASS = ["messages", "max_tokens", "max_completion_tokens", "temperature", "top_p", "top_k", "min_p", "presence_penalty", "frequency_penalty", "repeat_penalty", "seed", "stop", "stream", "response_format", "tools", "tool_choice", "reasoning_effort"];
+/* How hard a reasoning model should think about one request. A game turns it down for a quick line in character and
+   leaves it alone for a judgement. Only these words are passed on, and only to a model of ours that reasons. */
+const EFFORTS = ["none", "minimal", "low", "medium", "high"];
 const MAX_TOKENS = 4096;
 /* Some reasoning models have no off switch: they think first whatever they are told, and the thinking is spent out of
    the same token limit as the answer. Ask one for a 60-token line and it comes back empty. So once a model has been
@@ -76,6 +79,7 @@ export function normalize(body, run, room = 0){
   for (const k of ["max_tokens", "max_completion_tokens"]) if (b[k] !== undefined) b[k] = Math.max(1, Math.min(MAX_TOKENS, Math.floor(+b[k]) || 1));
   if (run.kind === "llama" && b.max_tokens === undefined && b.max_completion_tokens === undefined) b.max_tokens = MAX_TOKENS;
   if (room) for (const k of ["max_tokens", "max_completion_tokens"]) if (b[k] !== undefined) b[k] += room;
+  if (b.reasoning_effort !== undefined && !(run.kind === "llama" && run.think && EFFORTS.includes(b.reasoning_effort))) delete b.reasoning_effort;
   b.model = run.model;
   const rf = b.response_format;
   if (rf?.type === "json_object" && rf.schema){
@@ -410,6 +414,11 @@ export async function createStation(opts = {}){
     let r;
     try { r = await fetch(run.url + "/chat/completions", {method: "POST", headers: {"content-type": "application/json", ...(run.auth ? {authorization: "Bearer " + run.auth} : {})}, body: JSON.stringify(b), signal}); }
     catch (e) { if (signal.aborted) throw e; throw new HttpError(502, `Couldn't reach ${run.name}: ${e.message}`); }
+    if (r.status === 400 && b.reasoning_effort !== undefined){   // a model whose template has no such level: ask again without it rather than fail the game's call
+      delete b.reasoning_effort;
+      try { r = await fetch(run.url + "/chat/completions", {method: "POST", headers: {"content-type": "application/json", ...(run.auth ? {authorization: "Bearer " + run.auth} : {})}, body: JSON.stringify(b), signal}); }
+      catch (e) { if (signal.aborted) throw e; throw new HttpError(502, `Couldn't reach ${run.name}: ${e.message}`); }
+    }
     if (!r.ok) throw new HttpError(r.status === 400 ? 400 : 502, `${run.name} answered ${r.status}: ${(await r.text()).slice(0, 300)}`);
     return {run, b, r};
   }

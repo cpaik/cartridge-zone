@@ -196,7 +196,7 @@ test("run: starts llama-server, waits for it, and proxies chat", async () => {
   assert.equal((await call("/igloo/models")).json.models.find(m => m.key === "tiny").ctx, 8192);
   const r = await call("/v1/chat/completions", {method: "POST", body: {model: "whatever", messages: [{role: "user", content: "hi"}], extra_body: {enable_thinking: false}}});
   assert.equal(r.json.choices[0].message.content, "Spoken by the fake llama server.");
-  assert.deepEqual(r.json.echo, {model: "tiny", kwargs: {enable_thinking: false}, format: null, extra_body: false, keys: ["chat_template_kwargs", "max_tokens", "messages", "model", "stream"], max_tokens: 4096, cors: "localhost", effort: "low", keyed: true, keyOnArgv: false});
+  assert.deepEqual(r.json.echo, {effortAsked: null, model: "tiny", kwargs: {enable_thinking: false}, format: null, extra_body: false, keys: ["chat_template_kwargs", "max_tokens", "messages", "model", "stream"], max_tokens: 4096, cors: "localhost", effort: "low", keyed: true, keyOnArgv: false});
   // a game can't pass the engine anything but a chat: no extra switches, no runaway lengths, no pile of parallel answers
   const greedy = await call("/v1/chat/completions", {method: "POST", body: {messages: [{role: "user", content: "hi"}], max_tokens: 9e9, n: 64, slot_id: 3, cache_prompt: false, lora: [{id: 0, scale: 1}], id_slot: 1, response_fields: ["__proto__"], chat_template_kwargs: {x: 1}, stream_options: {x: 1}, temperature: 0.5}});
   assert.deepEqual(greedy.json.echo.keys, ["chat_template_kwargs", "max_tokens", "messages", "model", "stream", "temperature"]); assert.deepEqual(greedy.json.echo.kwargs, {enable_thinking: false}, "the station's own switch, not the caller's"); assert.equal(greedy.json.echo.max_tokens, 4096);
@@ -234,6 +234,12 @@ test("a model with no off switch for its thinking: room for it, one retry, and n
   const c = await ask("[think:9000] hi"); assert.equal(c.json.choices[0].message.content, ""); assert.equal(c.json.choices[0].finish_reason, "length"); assert.ok(!("reasoning_content" in c.json.choices[0].message));
   const cs = (await sse(await call("/v1/chat/completions", {raw: true, method: "POST", body: {stream: true, max_tokens: 60, messages: [{role: "user", content: "[think:9000] hi"}]}}))).slice(0, -1).map(l => JSON.parse(l));
   assert.equal(cs.map(x => x.choices[0]?.delta?.content || "").join(""), ""); assert.equal(cs.filter(x => x.choices[0]?.finish_reason === "length").length, 1); assert.equal(cs.filter(x => x.usage).length, 1);
+  // a game can say how hard to think about one request; only known words reach the engine, and only for a model that reasons
+  assert.equal((await ask("hi", {reasoning_effort: "minimal"})).json.echo.effortAsked, "minimal");
+  assert.equal((await ask("hi", {reasoning_effort: "--boom"})).json.echo.effortAsked, null); assert.equal((await ask("hi", {reasoning_effort: {a: 1}})).json.echo.effortAsked, null);
+  const strict = await ask("[strict] hi", {reasoning_effort: "low"}); assert.equal(strict.status, 200, "a model that refuses the level is asked again without it"); assert.equal(strict.json.echo.effortAsked, null);
+  assert.equal(normalize({messages: [{role: "user", content: "x"}], reasoning_effort: "low"}, {kind: "llama", model: "m"}).reasoning_effort, undefined, "a model that doesn't reason isn't sent it");
+  assert.equal(normalize({messages: [{role: "user", content: "x"}], reasoning_effort: "low"}, {kind: "server", model: "m", think: true}).reasoning_effort, undefined, "nor is someone else's server");
   station.state.running.thinks = false; delete station.cfg.thinks.tiny;   // the tests after this one use the same model as an ordinary one
 });
 test("chat: one generation at a time, in order", async () => {
