@@ -239,7 +239,13 @@ The same rule as the carts, moved up a level: **the model proposes, code dispose
 - A game asks for a tier with `"runtime": "studio"` in `games/manifest.json`, or *Built for: Studio* on the upload form.
 - `igloo.info()` tells a game what it is running on: `tier`, `context` (tokens), and `budget` (`chars` it may send, `maxTokens` it may ask for). A model in the browser gets about 14,000 characters and 1,024 tokens per call; a desktop model with a 16k window gets about 37,000 and 4,096.
 
-Not yet played against the real Muse model: see the pull request.
+**Played on the real model.** All three were played to their endings on Muse Glimmer 30B (Q4) in the desktop app on an Apple-silicon Mac Studio, at about 43 tokens a second. A Whiteout case is 25 calls and about two minutes of model time; a Hearthkeeper season about 35 calls and four minutes; an Inside Voice beat takes 2 to 6 seconds for the three crew. Short answers (a suspect's line, a crew move, a clerk's note, a week's report) are asked for straight away with `reasoning_effort: "none"` and come back in 1 to 5 seconds. The calls left to think (drafting a case or a settlement, reading an order into a plan, the final scenes) take 10 to 35. Three things the real model taught that the tests could not:
+
+- A model told at the end of a long page to change its story often doesn't, after saying the old one three times. Put the turn in the question, and check the answer in code anyway.
+- Answering without thinking, a model asked to "use every fact" reads the facts back. Ask for what the facts don't already say.
+- A secret on a character's page gets told to anyone who asks nicely. If they mustn't say it yet, it mustn't be on the page yet.
+
+Not tried on any other model, or on any other machine.
 
 ## Built-in games
 
