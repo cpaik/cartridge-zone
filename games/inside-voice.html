@@ -155,12 +155,15 @@ const Core = (() => {
   function view(st, i, msg){
     const c = st.crew[i], m = st.m, here = m.rooms[c.at], ex = nbrs(m, c.at).map(n => `${m.rooms[n.to].name} (${n.door.open ? "door open" : n.door.type === "lock" ? "LOCKED, needs picking" : "KEYPAD, needs hacking"})`);
     const mates = st.crew.map((o, j) => j !== i && o.status === "in" && o.at === c.at ? whoName(st, j) : null).filter(Boolean), gs = seenFrom(st, c.at).map(g => st.guards[g]).map(g => `one in ${g.at === c.at ? "THIS ROOM" : m.rooms[g.at].name + (nbrs(m, c.at).some(n => n.to === g.at) ? ", next door" : "")}${g.frozen ? " (distracted, standing still)" : ""}`);
+    // who has the prize is said on the radio the moment it is taken, so everyone knows; nobody is left reaching for it
+    const holder = st.crew.findIndex(o => o.has.includes("prize")), lying = m.rooms.find(r => r.loot === "prize" && r.id !== m.vault);
+    const prize = holder === i ? null : holder >= 0 ? `${st.dress.prize}: ${whoName(st, holder)} has it${st.crew[holder].status === "out" ? " and is out, in the van. There is nothing left to take in the Vault: the job now is to get out" : ""}.` : lying ? `${st.dress.prize}: dropped in ${lying.name} when the one carrying it was caught.` : null;
     const others = st.crew.map((o, j) => j === i ? null : `${whoName(st, j)} (${ROLES[j].title}): ${o.status === "in" ? "inside" : o.status === "out" ? "out, in the van" : "caught"}`).filter(Boolean);
     return [`Beat ${st.tick + 1}. Heat ${st.heat} of ${ALARM_AT}${st.alarm != null ? `. THE ALARM IS RINGING: police in ${st.alarm} beats` : ""}.`,
       `You are in: ${here.name}. Doors from here: ${ex.join("; ")}.${c.at === m.entry ? " The van is outside this room." : ""}`,
       `In this room: ${[mates.length ? mates.join(" and ") + " with you" : "nobody else from the crew", here.loot ? (here.loot === "prize" ? st.dress.prize + " (THE PRIZE)" : st.dress.extra + " (worth taking)") : null, here.cam && st.cams ? "a live camera" : null, c.at === m.sec && st.cams ? "the camera console (can be hacked from here)" : null].filter(Boolean).join("; ")}.`,
       `Guards you can see or hear: ${gs.length ? gs.join("; ") : "none"}.`, `You are carrying: ${c.has.length ? c.has.map(l => l === "prize" ? st.dress.prize : st.dress.extra).join(", ") : "nothing"}.`,
-      `What just happened to you: ${c.last}`, `The others: ${others.join("; ")}.`, c.plan ? `What you were intending: ${c.plan}` : null,
+      `What just happened to you: ${c.last}${c.stuck ? " That is the same result as the beat before: doing it again will not change it. Do something else." : ""}`, `The others: ${others.join("; ")}.`, prize, c.plan ? `What you were intending: ${c.plan}` : null,
       `Radio, most recent last:\n${st.radio.slice(-8).map(l => `${l.who === "you" ? "PLANNER" : whoName(st, l.who)}: ${l.text}`).join("\n") || "(silence)"}`,
       msg ? `The planner has just said: "${txt(msg, 400)}"` : "The planner has said nothing new this beat.", "Decide what you do this beat."].filter(Boolean).join("\n");
   }
@@ -207,7 +210,7 @@ const Core = (() => {
   function step(st, acts){
     const r = rng(st.seed * 131 + st.tick * 977), m = st.m, ev = [], say = (t, kind) => ev.push({t, kind: kind || "sys"});
     st.tick++;
-    st.crew.forEach((c, i) => {
+    const one = (c, i) => {
       if (c.status !== "in") return; c.hiding = false;
       const a = acts[i] || {do: "wait", where: HERE, say: "", plan: c.plan}, me = whoName(st, i), spec = k => ODDS[k][ROLES[i].best === k ? 0 : 1];
       c.plan = a.plan || c.plan; if (a.say) st.radio.push({who: i, text: a.say});
@@ -242,7 +245,10 @@ const Core = (() => {
       if (a.do === "grab"){ const rm = m.rooms[c.at]; if (!rm.loot){ c.last = "There was nothing here worth taking."; return; } c.has.push(rm.loot); say(`${me} takes ${rm.loot === "prize" ? st.dress.prize : st.dress.extra}.`, "good"); c.last = `You took ${rm.loot === "prize" ? st.dress.prize : st.dress.extra}.`; rm.loot = null; return; }
       if (a.do === "hide"){ c.hiding = true; c.last = "You kept out of sight."; return; }
       c.last = "You waited.";
-    });
+    };
+    /* The same action with the same result as last beat is counted, so the next view can say so: a model left alone
+       will try a door, or reach for a prize that is no longer there, beat after beat. */
+    st.crew.forEach((c, i) => { const was = c.last, a = acts[i]; one(c, i); if (c.status === "in") c.stuck = a && a.do !== "hide" && a.do !== "wait" && c.last === was ? (c.stuck || 0) + 1 : 0; });
     for (const g of st.guards){ if (g.frozen > 0){ g.frozen--; continue; } if (g.route.length < 2 || !(st.heat >= 4 || st.tick % 2 === 0)) continue; if (g.i + g.dir < 0 || g.i + g.dir >= g.route.length) g.dir = -g.dir; g.i += g.dir; g.at = g.route[g.i]; }
     st.crew.forEach((c, i) => {
       if (c.status !== "in" || c.marked === st.tick) return;                       // already seen this beat (a distraction that failed)

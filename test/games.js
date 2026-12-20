@@ -81,6 +81,16 @@ console.log("Running Studio game tests...");
     assert.ok(!/[<>]/.test(cleaned.title)); assert.ok(cleaned.crime.length <= 300);
     assert.equal(W.checkB({opening: "x", motives: ["a"], gossip: [], clues: {}}), null);
   });
+  test("whiteout: a draft that numbers a room or names a find by its label is tidied", () => {
+    const sk = W.skeleton(31), house = W.fallbackDress(sk);
+    const a = W.checkA({title: "Grey Cloister", setting: "A guesthouse above the pass.", crime: "At about 10 pm in room 4, the ledger was stolen; room 9 is not a room.",
+      locs: ["the Hall", "the Loft", "the Parlour", "the Scriptorium", "the Refectory"].map(n => ({name: n, look: "Cold."})), people: house.people.map(p => ({name: p.name, role: p.role, manner: p.manner}))});
+    assert.ok(a); assert.equal(a.crime, "At about 10 pm in the Scriptorium, the ledger was stolen; room 9 is not a room.");
+    const b = W.checkB({opening: "Snow.", motives: Array(5).fill("Debt."), gossip: Array(5).fill("Odd."), secret: "reading a letter", method: "a pry bar", why: "a debt", sighting: "saw someone leave",
+      clues: {trace3: {name: "trace3", look: "A log sheet."}, traceR: {name: "TraceR.", look: "A cup."}, sealed: {name: "sealed", look: "Unbroken frost."}, herring: {name: "A silver lighter", look: "Engraved."}, link: {name: "Link", look: "Scratches."}}});
+    assert.ok(b); assert.equal(b.clues.herring.name, "A silver lighter");
+    for (const k of ["trace3", "traceR", "sealed", "link"]) assert.ok(!/^(trace|sealed|link)/i.test(b.clues[k].name) && b.clues[k].name.length > 5, k + " got a real name: " + b.clues[k].name);
+  });
   test("whiteout: a suspect who doesn't say what their page says is spoken for", () => {
     const sk = W.skeleton(77), st = W.newCase(sk, W.fallbackDress(sk)), room = i => st.dress.locs[i].name, at = (t, loc) => ({slot: W.SLOTS[t], where: room(loc)});
     // an ordinary answer: on the page, or about nothing in particular
@@ -244,6 +254,19 @@ console.log("Running Studio game tests...");
       }
       st.cams = false; assert.equal(V.seenFrom(st, st.m.entry).length, 2, "with the cameras hacked every guard is known");
     }
+  });
+  test("inside voice: everyone is told who has the prize, and when repeating themselves is getting nowhere", () => {
+    const st = V.newJob(7, V.fallbackDress()), m = st.m;
+    assert.ok(!/has it|dropped in/.test(V.view(st, 1, "go")), "nothing is said while it is still in the vault");
+    st.crew[0].at = st.crew[1].at = m.vault; V.step(st, [{do: "grab", where: V.HERE}, {do: "wait", where: V.HERE}, null]);
+    assert.ok(st.crew[0].has.includes("prize"));
+    assert.match(V.view(st, 1, "go"), new RegExp(V.whoName(st, 0) + " has it\\."));
+    assert.ok(!/has it/.test(V.view(st, 0, "go")), "the one carrying it is told so the usual way");
+    // reaching for a prize that has gone: the first miss is news, the second is called what it is
+    V.step(st, [null, {do: "grab", where: V.HERE}, null]); assert.ok(!/Do something else/.test(V.view(st, 1, "go")));
+    V.step(st, [null, {do: "grab", where: V.HERE}, null]); assert.match(V.view(st, 1, "go"), /nothing here worth taking\. That is the same result as the beat before.*Do something else/);
+    V.step(st, [null, {do: "hide", where: V.HERE}, null]); V.step(st, [null, {do: "hide", where: V.HERE}, null]); assert.ok(!/Do something else/.test(V.view(st, 1, "go")), "keeping still is not being stuck");
+    st.crew[0].status = "out"; assert.match(V.view(st, 1, "go"), /is out, in the van\. There is nothing left to take in the Vault: the job now is to get out\./);
   });
   test("inside voice: spoken orders can carry a whole job, and it is neither a walkover nor hopeless", () => {
     let wins = 0, N = 400;

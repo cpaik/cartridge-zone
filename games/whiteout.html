@@ -153,7 +153,7 @@ Invent the place and five people stuck there tonight.
 - "title": the place's name, 2 to 4 words.
 - "setting": one sentence.
 - "locs": exactly 5 rooms or areas, each a short name starting with "the" and a one-sentence "look". Room number ${sk.Lc + 1} in your list is where the crime happens.
-- "crime": one sentence saying what was done in room ${sk.Lc + 1} at about ${SLOTS[sk.c]} tonight: a theft, a sabotage, or a killing of someone who is not one of the five. Do not say who did it.
+- "crime": one sentence saying what was done there at about ${SLOTS[sk.c]} tonight: a theft, a sabotage, or a killing of someone who is not one of the five. Call the room by its name, never by its number. Do not say who did it.
 - "people": exactly 5 suspects, each with a full "name" (all different, varied origins), a "role" there, and a "manner" of speaking in a few words.`;
   }
   function promptB(sk, a){
@@ -171,7 +171,7 @@ Write:
 - "secret": what ${n(sk.R)} was really doing in ${l(sk.Lb)}, as a phrase that completes "I was ...".
 - "method": how ${n(sk.K)} did it, as a short phrase. "why": the real reason, as a phrase that completes "because ...".
 - "sighting": what ${n(sk.R)} saw, as a phrase that completes "I ...". It must name ${n(sk.K)} and ${l(sk.Lc)}.
-- "clues": five physical finds, each with a short "name" and a one-sentence "look" describing what the detective sees:
+- "clues": five physical finds, each with a "name" (the object itself in two to five words, such as "A torn glove") and a one-sentence "look" describing what the detective sees:
   - "trace3": found in ${l(sk.Ld)}. Proves ${n(sk.I3)} was in that room at ${SLOTS[sk.c]} (something timed and personal).
   - "traceR": found in ${l(sk.Lb)}. Proves ${n(sk.R)} was in that room at ${SLOTS[sk.c]}.
   - "sealed": found at ${l(sk.Le)}. Proves nobody entered that room around ${SLOTS[sk.c]}.
@@ -183,13 +183,18 @@ Write:
     try {
       const o = {title: txt(a.title, 40), setting: txt(a.setting, 240), crime: txt(a.crime, 300), locs: a.locs.slice(0, 5).map(l => ({name: txt(l.name, 40), look: txt(l.look, 220)})), people: a.people.slice(0, 5).map(p => ({name: txt(p.name, 40), role: txt(p.role, 50), manner: txt(p.manner, 90)}))};
       const ok = o.title && o.setting && o.crime && o.locs.length === 5 && o.people.length === 5 && o.locs.every(l => l.name.length > 2) && o.people.every(p => p.name.length > 2 && p.role) && distinct(o.locs.map(l => l.name)) && distinct(o.people.map(p => p.name)) && distinct(o.people.map(p => p.name.split(" ")[0]));
+      if (ok) o.crime = o.crime.replace(/\broom (?:number )?([1-5])\b/gi, (_, d) => o.locs[d - 1].name);   // the prompt numbers the rooms; the story shouldn't
       return ok ? o : null;
     } catch { return null; }
   }
+  const FIND_NAMES = {trace3: "Something left behind", traceR: "Signs someone was here", sealed: "The door", herring: "A dropped belonging", link: "Marks of the work"};
   function checkB(b){
     try {
       const o = {opening: txt(b.opening, 600), motives: b.motives.slice(0, 5).map(m => txt(m, 240)), gossip: b.gossip.slice(0, 5).map(m => txt(m, 240)), secret: txt(b.secret, 200), method: txt(b.method, 160), why: txt(b.why, 220), sighting: txt(b.sighting, 220), clues: {}};
-      for (const k of ["trace3", "traceR", "sealed", "herring", "link"]) o.clues[k] = {name: txt(b.clues[k].name, 60), look: txt(b.clues[k].look, 260)};
+      for (const k of ["trace3", "traceR", "sealed", "herring", "link"]){
+        const name = txt(b.clues[k].name, 60);
+        o.clues[k] = {name: /^(trace ?3|trace ?r|sealed|herring|red herring|link)$/i.test(name.replace(/[."']/g, "")) ? FIND_NAMES[k] : name, look: txt(b.clues[k].look, 260)};   // a model sometimes gives the label back as the name
+      }
       const ok = o.opening && o.motives.length === 5 && o.gossip.length === 5 && o.motives.every(Boolean) && o.secret && o.method && o.why && o.sighting && Object.values(o.clues).every(c => c.name && c.look);
       return ok ? o : null;
     } catch { return null; }
